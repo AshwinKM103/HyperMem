@@ -254,7 +254,7 @@ TOPICS (total {num_topics}):
 Return JSON format:
 {{
     "results": [
-        {{"topic_id": "topic_1", "match": true/false}},
+        {{"topic_id": "topic_1", "match": true/false, "confidence": 0.0-1.0}},
         ...
     ]
 }}
@@ -263,6 +263,7 @@ Rules:
 - Output true when the episode is clearly part of the SAME specific event thread — including direct continuations, follow-ups, and returns to the same thread.
 - If the topic name is vague or overly broad, lean towards false.
 - An episode CAN match multiple topics if it genuinely bridges two specific event threads.
+- confidence reflects how certain you are the episode belongs to this topic (1.0 = certain continuation, 0.5 = plausible but uncertain, 0.0 = clearly unrelated). Provide it even when match is false.
 - If the episode does not match ANY topic, return all false — a new topic will be created for it.
 - When in doubt, output false. It is better to create a new specific topic than to pollute an existing one.
 """

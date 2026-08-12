@@ -12,26 +12,30 @@ Data flow:
 hypergraphs → fact indexing → episode indexing → topic indexing → save
 """
 
-import sys
+import asyncio
 import json
 import pickle
-import asyncio
-from pathlib import Path
-from typing import Dict, List, Any
+import sys
 from collections import defaultdict
+from pathlib import Path
+from typing import Any
 
+import nltk
 import numpy as np
 import torch
-import nltk
 from nltk.corpus import stopwords
 from nltk.stem import PorterStemmer
 from nltk.tokenize import word_tokenize
 from rank_bm25 import BM25Okapi
-from rich.progress import (
-    Progress, SpinnerColumn, TextColumn, BarColumn, TaskProgressColumn,
-    TimeElapsedColumn, TimeRemainingColumn, MofNCompleteColumn
-)
 from rich.console import Console
+from rich.progress import (
+    BarColumn,
+    Progress,
+    SpinnerColumn,
+    TextColumn,
+    TimeElapsedColumn,
+    TimeRemainingColumn,
+)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 
@@ -54,7 +58,7 @@ def ensure_nltk_data():
         nltk.download("stopwords", quiet=True)
 
 
-def tokenize(text: str, stemmer: PorterStemmer, stop_words: set) -> List[str]:
+def tokenize(text: str, stemmer: PorterStemmer, stop_words: set) -> list[str]:
     """
     NLTK-based tokenization with stemming and stop word filtering
 
@@ -70,17 +74,17 @@ def tokenize(text: str, stemmer: PorterStemmer, stop_words: set) -> List[str]:
         return []
 
     tokens = word_tokenize(text.lower())
-    
+
     processed_tokens = [
-        stemmer.stem(token) 
-        for token in tokens 
+        stemmer.stem(token)
+        for token in tokens
         if token.isalpha() and len(token) >= 2 and token not in stop_words
     ]
-    
+
     return processed_tokens
 
 
-def build_fact_searchable_text(fact: Dict[str, Any]) -> str:
+def build_fact_searchable_text(fact: dict[str, Any]) -> str:
     """
     Build searchable text for a fact (with weighting)
 
@@ -145,7 +149,7 @@ def build_fact_searchable_text(fact: Dict[str, Any]) -> str:
     return " ".join(str(part) for part in parts if part)
 
 
-def build_episode_searchable_text(episode: Dict[str, Any]) -> str:
+def build_episode_searchable_text(episode: dict[str, Any]) -> str:
     """
     Build searchable text for an episode (with weighting)
 
@@ -184,7 +188,7 @@ def build_episode_searchable_text(episode: Dict[str, Any]) -> str:
     return " ".join(str(part) for part in parts if part)
 
 
-def build_topic_searchable_text(topic: Dict[str, Any]) -> str:
+def build_topic_searchable_text(topic: dict[str, Any]) -> str:
     """
     Build searchable text for a topic (with weighting)
 
@@ -223,7 +227,8 @@ def build_bm25_index_for_single_conv(
     bm25_save_dir: Path,
     stemmer: PorterStemmer,
     stop_words: set,
-    skip_existing: bool = True
+    skip_existing: bool = True,
+    indexing_mode: str = "pooled",
 ) -> tuple[bool, str]:
     """
     Build BM25 index for a single conversation's hypergraph data
@@ -235,6 +240,12 @@ def build_bm25_index_for_single_conv(
         stemmer: Stemmer
         stop_words: Set of stop words
         skip_existing: Whether to skip existing index files
+        indexing_mode: "pooled" (default, one BM25Okapi/IDF over facts+episodes+topics
+            combined, matches the code as originally found) or "per_level" (one
+            BM25Okapi per node type — the ADR 0004 G6 variant under evaluation, since
+            topics/episodes/facts differ systematically in document length and
+            vocabulary and the paper is silent on which the reference implementation
+            used).
 
     Returns:
         (success, status: "completed"/"skipped"/"failed")
@@ -244,13 +255,13 @@ def build_bm25_index_for_single_conv(
         output_path = bm25_save_dir / f"hypergraph_bm25_index_conv_{conv_id}.pkl"
         if skip_existing and output_path.exists():
             return (True, "skipped")
-        
+
         hypergraph_file = data_dir / f"hypergraph_conv_{conv_id}.json"
         if not hypergraph_file.exists():
             return (False, "failed")
-        
+
         # Read hypergraph data
-        with open(hypergraph_file, "r", encoding="utf-8") as f:
+        with open(hypergraph_file, encoding="utf-8") as f:
             hypergraph = json.load(f)
 
         # ===== 1. Build index for facts =====
@@ -259,69 +270,84 @@ def build_bm25_index_for_single_conv(
         fact_docs = []
 
         for fact_id, fact_data in facts.items():
-            fact_docs.append({
-                "id": fact_id,
-                "type": "fact",
-                "data": fact_data
-            })
+            fact_docs.append({"id": fact_id, "type": "fact", "data": fact_data})
             searchable_text = build_fact_searchable_text(fact_data)
             tokenized_text = tokenize(searchable_text, stemmer, stop_words)
             fact_corpus.append(tokenized_text)
-        
+
         # ===== 2. Build index for episodes =====
         episodes = hypergraph.get("episodes", {})
         episode_corpus = []
         episode_docs = []
 
         for episode_id, episode_data in episodes.items():
-            episode_docs.append({
-                "id": episode_id,
-                "type": "episode",
-                "data": episode_data
-            })
+            episode_docs.append({"id": episode_id, "type": "episode", "data": episode_data})
             searchable_text = build_episode_searchable_text(episode_data)
             tokenized_text = tokenize(searchable_text, stemmer, stop_words)
             episode_corpus.append(tokenized_text)
-        
+
         # ===== 3. Build index for topics =====
         topics = hypergraph.get("topics", {})
         topic_corpus = []
         topic_docs = []
 
         for topic_id, topic_data in topics.items():
-            topic_docs.append({
-                "id": topic_id,
-                "type": "topic",
-                "data": topic_data
-            })
+            topic_docs.append({"id": topic_id, "type": "topic", "data": topic_data})
             searchable_text = build_topic_searchable_text(topic_data)
             tokenized_text = tokenize(searchable_text, stemmer, stop_words)
             topic_corpus.append(tokenized_text)
 
-        # ===== 4. Build unified BM25 index =====
-        all_corpus = fact_corpus + episode_corpus + topic_corpus
-        all_docs = fact_docs + episode_docs + topic_docs
-
-        if not all_corpus:
-            console.print(f"  [yellow][!] Conversation {conv_id}: no documents, skipping index creation[/yellow]")
+        # ===== 4. Build BM25 index(es) =====
+        if not (fact_corpus or episode_corpus or topic_corpus):
+            console.print(
+                f"  [yellow][!] Conversation {conv_id}: no documents, skipping index creation[/yellow]"
+            )
             return False
 
-        bm25 = BM25Okapi(all_corpus)
+        if indexing_mode == "per_level":
+            # G6 variant: one IDF/avgdl statistic per node type instead of pooled, so short
+            # topic summaries don't share document-frequency stats with long episode
+            # narratives or terse fact assertions.
+            bm25_by_type = {}
+            docs_by_type = {}
+            for level_name, corpus, level_docs in (
+                ("fact", fact_corpus, fact_docs),
+                ("episode", episode_corpus, episode_docs),
+                ("topic", topic_corpus, topic_docs),
+            ):
+                if corpus:
+                    bm25_by_type[level_name] = BM25Okapi(corpus)
+                    docs_by_type[level_name] = level_docs
+
+            index_data = {
+                "indexing_mode": "per_level",
+                "bm25_by_type": bm25_by_type,
+                "docs_by_type": docs_by_type,
+                "fact_count": len(fact_docs),
+                "episode_count": len(episode_docs),
+                "topic_count": len(topic_docs),
+            }
+        else:
+            all_corpus = fact_corpus + episode_corpus + topic_corpus
+            all_docs = fact_docs + episode_docs + topic_docs
+
+            bm25 = BM25Okapi(all_corpus)
+
+            index_data = {
+                "indexing_mode": "pooled",
+                "bm25": bm25,
+                "docs": all_docs,
+                "fact_count": len(fact_docs),
+                "episode_count": len(episode_docs),
+                "topic_count": len(topic_docs),
+            }
 
         # ===== 5. Save index =====
-        index_data = {
-            "bm25": bm25,
-            "docs": all_docs,
-            "fact_count": len(fact_docs),
-            "episode_count": len(episode_docs),
-            "topic_count": len(topic_docs)
-        }
-        
         with open(output_path, "wb") as f:
             pickle.dump(index_data, f)
-        
+
         return (True, "completed")
-        
+
     except Exception as e:
         console.print(f"  [red][X] Conversation {conv_id}: BM25 index building failed - {e}[/red]")
         return (False, "failed")
@@ -333,7 +359,7 @@ async def build_bm25_index_for_hypergraph(
     bm25_save_dir: Path,
     progress: Progress = None,
     max_workers: int = 10,
-    skip_existing: bool = True
+    skip_existing: bool = True,
 ):
     """
     Build BM25 indexes for hypergraph data in parallel
@@ -346,9 +372,9 @@ async def build_bm25_index_for_hypergraph(
         max_workers: Maximum concurrency
         skip_existing: Whether to skip existing index files (checkpoint resume)
     """
-    console.print("\n[bold cyan]" + "="*80 + "[/bold cyan]")
+    console.print("\n[bold cyan]" + "=" * 80 + "[/bold cyan]")
     console.print("[bold cyan]Starting Hypergraph BM25 Index Building (Parallel Mode)[/bold cyan]")
-    console.print("[bold cyan]" + "="*80 + "[/bold cyan]\n")
+    console.print("[bold cyan]" + "=" * 80 + "[/bold cyan]\n")
     console.print(f"[bold]Skip existing:[/bold] {'Yes' if skip_existing else 'No'}\n")
 
     # Initialize NLTK
@@ -356,7 +382,9 @@ async def build_bm25_index_for_hypergraph(
     ensure_nltk_data()
     stemmer = PorterStemmer()
     stop_words = set(stopwords.words("english"))
-    
+    indexing_mode = getattr(config, "bm25_indexing_mode", "pooled")
+    console.print(f"[bold]BM25 indexing mode:[/bold] {indexing_mode}\n")
+
     # Create semaphore for concurrency control
     semaphore = asyncio.Semaphore(max_workers)
 
@@ -377,9 +405,10 @@ async def build_bm25_index_for_hypergraph(
                 bm25_save_dir,
                 stemmer,
                 stop_words,
-                skip_existing
+                skip_existing,
+                indexing_mode,
             )
-            
+
             if progress:
                 if status == "skipped":
                     progress.update(task_id, status="[cyan]exists[/cyan]", completed=1)
@@ -387,9 +416,9 @@ async def build_bm25_index_for_hypergraph(
                     progress.update(task_id, status="[green]done[/green]", completed=1)
                 else:
                     progress.update(task_id, status="[yellow]skipped[/yellow]", completed=1)
-            
+
             return (conv_id, success, status)
-    
+
     # If progress bar is available, use progress bar processing
     if progress:
         # Create tasks for each conversation
@@ -399,10 +428,10 @@ async def build_bm25_index_for_hypergraph(
                 f"[cyan]BM25 Index - Conversation {i}[/cyan]",
                 total=1,
                 status="waiting",
-                start=False
+                start=False,
             )
             tasks.append((i, task_id))
-        
+
         # Parallel processing
         coroutines = [process_with_semaphore(conv_id, task_id) for conv_id, task_id in tasks]
         results = await asyncio.gather(*coroutines, return_exceptions=True)
@@ -410,6 +439,7 @@ async def build_bm25_index_for_hypergraph(
         # No progress bar mode (simple print)
         coroutines = []
         for i in range(config.num_conv):
+
             async def simple_process(conv_id):
                 loop = asyncio.get_event_loop()
                 return await loop.run_in_executor(
@@ -420,11 +450,13 @@ async def build_bm25_index_for_hypergraph(
                     bm25_save_dir,
                     stemmer,
                     stop_words,
-                    skip_existing
+                    skip_existing,
+                    indexing_mode,
                 )
+
             coroutines.append(simple_process(i))
         results = await asyncio.gather(*coroutines, return_exceptions=True)
-    
+
     # Summarize results
     completed_count = 0
     skipped_count = 0
@@ -441,7 +473,7 @@ async def build_bm25_index_for_hypergraph(
         elif isinstance(r, Exception):
             failed_count += 1
 
-    console.print(f"\n[bold green][OK] BM25 index building complete[/bold green]")
+    console.print("\n[bold green][OK] BM25 index building complete[/bold green]")
     console.print(f"    New: {completed_count}, Skipped: {skipped_count}, Failed: {failed_count}")
 
 
@@ -453,7 +485,7 @@ def build_embedding_index_for_single_conv(
     alpha: float = 1.0,
     aggregate_type: str = "mean",
     batch_size: int = 256,
-    skip_existing: bool = True
+    skip_existing: bool = True,
 ) -> tuple[bool, str]:
     """
     Build vector embedding index for a single conversation's hypergraph data
@@ -482,24 +514,26 @@ def build_embedding_index_for_single_conv(
     try:
         # Check if output file already exists (checkpoint resume)
         output_path = emb_save_dir / f"hypergraph_embedding_index_conv_{conv_id}.pkl"
-        output_path_enhanced = emb_save_dir / f"hypergraph_embedding_index_enhanced_conv_{conv_id}.pkl"
+        output_path_enhanced = (
+            emb_save_dir / f"hypergraph_embedding_index_enhanced_conv_{conv_id}.pkl"
+        )
         if skip_existing and output_path.exists() and output_path_enhanced.exists():
             return (True, "skipped")
-        
+
         hypergraph_file = data_dir / f"hypergraph_conv_{conv_id}.json"
         if not hypergraph_file.exists():
             return (False, "failed")
-        
+
         # Read hypergraph data
-        with open(hypergraph_file, "r", encoding="utf-8") as f:
+        with open(hypergraph_file, encoding="utf-8") as f:
             hypergraph = json.load(f)
 
         # ===== Step 1: Collect node texts and generate initial node embeddings =====
         print("  [Step 1] Generating initial node embeddings...")
-        
+
         texts_to_embed = []
         node_text_map = []  # Record node info for each text
-        
+
         # 1.1 Fact nodes (supports triplet and full sentence formats)
         facts = hypergraph.get("facts", {})
         for fact_id, fact_data in facts.items():
@@ -547,12 +581,8 @@ def build_embedding_index_for_single_conv(
             fact_text = " ".join(parts)
             if fact_text.strip():
                 texts_to_embed.append(fact_text)
-                node_text_map.append({
-                    "node_type": "fact",
-                    "node_id": fact_id,
-                    "data": fact_data
-                })
-        
+                node_text_map.append({"node_type": "fact", "node_id": fact_id, "data": fact_data})
+
         # 1.2 Episode nodes
         episodes = hypergraph.get("episodes", {})
         for episode_id, episode_data in episodes.items():
@@ -568,12 +598,10 @@ def build_embedding_index_for_single_conv(
             if parts:
                 episode_text = " ".join(parts)
                 texts_to_embed.append(episode_text)
-                node_text_map.append({
-                    "node_type": "episode",
-                    "node_id": episode_id,
-                    "data": episode_data
-                })
-        
+                node_text_map.append(
+                    {"node_type": "episode", "node_id": episode_id, "data": episode_data}
+                )
+
         # 1.3 Topic nodes
         topics = hypergraph.get("topics", {})
         for topic_id, topic_data in topics.items():
@@ -587,22 +615,20 @@ def build_embedding_index_for_single_conv(
             if parts:
                 topic_text = " ".join(parts)
                 texts_to_embed.append(topic_text)
-                node_text_map.append({
-                    "node_type": "topic",
-                    "node_id": topic_id,
-                    "data": topic_data
-                })
-        
+                node_text_map.append(
+                    {"node_type": "topic", "node_id": topic_id, "data": topic_data}
+                )
+
         if not texts_to_embed:
             return (False, "failed")
-        
+
         # Batch generate node embeddings
         all_node_embeddings = []
         for j in range(0, len(texts_to_embed), batch_size):
-            batch_texts = texts_to_embed[j:j+batch_size]
+            batch_texts = texts_to_embed[j : j + batch_size]
             batch_embeddings = embedding_provider.embed(batch_texts)
             all_node_embeddings.extend(batch_embeddings)
-        
+
         # Build node ID to embedding mapping
         node_embeddings = {}  # {(node_type, node_id): embedding}
         embedding_dim = None
@@ -612,11 +638,11 @@ def build_embedding_index_for_single_conv(
             node_embeddings[key] = emb_array
             if embedding_dim is None:
                 embedding_dim = len(emb_array)
-        
+
         # ===== Step 2: Build hyperedge embeddings based on node embeddings =====
-        
+
         hyperedge_embeddings = {}  # {(edge_type, edge_id): embedding}
-        
+
         # 2.1 Fact hyperedges (fact_hyperedges)
         fact_hyperedges = hypergraph.get("fact_hyperedges", {})
         for edge_id, edge_data in fact_hyperedges.items():
@@ -644,10 +670,10 @@ def build_embedding_index_for_single_conv(
                         edge_embedding = np.zeros_like(node_embeddings[node_key])
                     edge_embedding += weight * node_embeddings[node_key]
                     valid_nodes += 1
-            
+
             if valid_nodes > 0 and edge_embedding is not None:
                 hyperedge_embeddings[("fact_hyperedge", edge_id)] = edge_embedding
-        
+
         # 2.2 Episode hyperedges (episode_hyperedges)
         episode_hyperedges = hypergraph.get("episode_hyperedges", {})
         for edge_id, edge_data in episode_hyperedges.items():
@@ -678,12 +704,14 @@ def build_embedding_index_for_single_conv(
 
             if valid_nodes > 0 and edge_embedding is not None:
                 hyperedge_embeddings[("episode_hyperedge", edge_id)] = edge_embedding
-        
+
         # ===== Step 3: Update node embeddings based on hyperedge embeddings =====
 
         # Record hyperedges connected to each node
-        node_to_hyperedges = defaultdict(list)  # {(node_type, node_id): [(edge_type, edge_id), ...]}
-        
+        node_to_hyperedges = defaultdict(
+            list
+        )  # {(node_type, node_id): [(edge_type, edge_id), ...]}
+
         # 3.1 Build connections from fact hyperedges
         for edge_id, edge_data in fact_hyperedges.items():
             relation_dict = edge_data.get("relation", {})
@@ -692,7 +720,7 @@ def build_embedding_index_for_single_conv(
                 edge_key = ("fact_hyperedge", edge_id)
                 if edge_key in hyperedge_embeddings:
                     node_to_hyperedges[node_key].append(edge_key)
-        
+
         # 3.2 Build connections from episode hyperedges
         for edge_id, edge_data in episode_hyperedges.items():
             relation_dict = edge_data.get("relation", {})
@@ -701,15 +729,17 @@ def build_embedding_index_for_single_conv(
                 edge_key = ("episode_hyperedge", edge_id)
                 if edge_key in hyperedge_embeddings:
                     node_to_hyperedges[node_key].append(edge_key)
-        
+
         # 3.3 Update node embeddings
         updated_node_embeddings = {}
         for node_key, original_embedding in node_embeddings.items():
             if node_key in node_to_hyperedges:
                 # Get all connected hyperedge embeddings
                 connected_edges = node_to_hyperedges[node_key]
-                edge_embeddings_list = [hyperedge_embeddings[edge_key] for edge_key in connected_edges]
-                
+                edge_embeddings_list = [
+                    hyperedge_embeddings[edge_key] for edge_key in connected_edges
+                ]
+
                 # Choose aggregation method based on aggregation type
                 if aggregate_type == "sum":
                     # sum: nodes connected to more hyperedges receive larger adjustments, highlights hub nodes
@@ -724,9 +754,9 @@ def build_embedding_index_for_single_conv(
             else:
                 # Node has no connected hyperedges, keep original embedding
                 updated_node_embeddings[node_key] = original_embedding
-        
+
         updated_count = sum(1 for k in updated_node_embeddings if k in node_to_hyperedges)
-        
+
         # ===== Step 4: Organize and save all embeddings =====
 
         # Complete structure containing nodes, hyperedges, and metadata
@@ -738,18 +768,18 @@ def build_embedding_index_for_single_conv(
                 "aggregate_type": aggregate_type,
                 "num_nodes": len(updated_node_embeddings),
                 "num_hyperedges": len(hyperedge_embeddings),
-                "num_updated_nodes": updated_count
-            }
+                "num_updated_nodes": updated_count,
+            },
         }
-        
+
         # List format for existing retrieval code
         embedding_index = []
-        
+
         # Save node embeddings
         for (node_type, node_id), embedding in updated_node_embeddings.items():
             if node_type not in embedding_index_new["nodes"]:
                 embedding_index_new["nodes"][node_type] = {}
-            
+
             # Get original data
             if node_type == "fact":
                 original_data = facts.get(node_id, {})
@@ -759,26 +789,28 @@ def build_embedding_index_for_single_conv(
                 original_data = topics.get(node_id, {})
             else:
                 original_data = {}
-            
+
             embedding_index_new["nodes"][node_type][node_id] = {
                 "embedding": embedding.tolist(),
                 "data": original_data,
-                "is_updated": (node_type, node_id) in node_to_hyperedges
+                "is_updated": (node_type, node_id) in node_to_hyperedges,
             }
-            
-            embedding_index.append({
-                "type": node_type,
-                "id": node_id,
-                "field": "combined",  # Indicates this is a combined node embedding
-                "embedding": embedding.tolist(),
-                "data": original_data
-            })
-        
+
+            embedding_index.append(
+                {
+                    "type": node_type,
+                    "id": node_id,
+                    "field": "combined",  # Indicates this is a combined node embedding
+                    "embedding": embedding.tolist(),
+                    "data": original_data,
+                }
+            )
+
         # Save hyperedge embeddings
         for (edge_type, edge_id), embedding in hyperedge_embeddings.items():
             if edge_type not in embedding_index_new["hyperedges"]:
                 embedding_index_new["hyperedges"][edge_type] = {}
-            
+
             # Get original hyperedge data
             if edge_type == "fact_hyperedge":
                 original_data = fact_hyperedges.get(edge_id, {})
@@ -786,26 +818,28 @@ def build_embedding_index_for_single_conv(
                 original_data = episode_hyperedges.get(edge_id, {})
             else:
                 original_data = {}
-            
+
             embedding_index_new["hyperedges"][edge_type][edge_id] = {
                 "embedding": embedding.tolist(),
-                "data": original_data
+                "data": original_data,
             }
-        
+
         # Save standard format
         output_path = emb_save_dir / f"hypergraph_embedding_index_conv_{conv_id}.pkl"
         emb_save_dir.mkdir(parents=True, exist_ok=True)
         with open(output_path, "wb") as f:
             pickle.dump(embedding_index, f)
-        
+
         # Save enhanced format with additional metadata
         with open(output_path_enhanced, "wb") as f:
             pickle.dump(embedding_index_new, f)
-        
+
         return (True, "completed")
-        
+
     except Exception as e:
-        console.print(f"  [red][X] Conversation {conv_id}: Embedding index building failed - {e}[/red]")
+        console.print(
+            f"  [red][X] Conversation {conv_id}: Embedding index building failed - {e}[/red]"
+        )
         return (False, "failed")
 
 
@@ -817,7 +851,7 @@ async def build_embedding_index_for_hypergraph(
     aggregate_type: str = "mean",
     progress: Progress = None,
     max_workers: int = 10,
-    skip_existing: bool = True
+    skip_existing: bool = True,
 ):
     """
     Build vector embedding indexes for hypergraph data in parallel
@@ -832,20 +866,26 @@ async def build_embedding_index_for_hypergraph(
         max_workers: Maximum concurrency
         skip_existing: Whether to skip existing index files (checkpoint resume)
     """
-    console.print("\n[bold cyan]" + "="*80 + "[/bold cyan]")
-    console.print("[bold cyan]Starting Hypergraph Vector Embedding Index Building (Parallel Mode, with Hyperedge Propagation)[/bold cyan]")
-    console.print("[bold cyan]" + "="*80 + "[/bold cyan]\n")
-    console.print(f"[bold]Alpha parameter:[/bold] {alpha} (influence weight of hyperedge info on nodes)")
-    console.print(f"[bold]Aggregation method:[/bold] {aggregate_type} (mean=stable/sum=highlights hubs)")
+    console.print("\n[bold cyan]" + "=" * 80 + "[/bold cyan]")
+    console.print(
+        "[bold cyan]Starting Hypergraph Vector Embedding Index Building (Parallel Mode, with Hyperedge Propagation)[/bold cyan]"
+    )
+    console.print("[bold cyan]" + "=" * 80 + "[/bold cyan]\n")
+    console.print(
+        f"[bold]Alpha parameter:[/bold] {alpha} (influence weight of hyperedge info on nodes)"
+    )
+    console.print(
+        f"[bold]Aggregation method:[/bold] {aggregate_type} (mean=stable/sum=highlights hubs)"
+    )
     console.print(f"[bold]Skip existing:[/bold] {'Yes' if skip_existing else 'No'}\n")
-    
+
     # Initialize embedding provider
     embedding_provider = EmbeddingProvider(
         base_url=config.embedding_config["base_url"],
-        model_name=config.embedding_config["model_name"]
+        model_name=config.embedding_config["model_name"],
     )
     BATCH_SIZE = 256
-    
+
     # Create semaphore for concurrency control
     semaphore = asyncio.Semaphore(max_workers)
 
@@ -868,9 +908,9 @@ async def build_embedding_index_for_hypergraph(
                 alpha,
                 aggregate_type,
                 BATCH_SIZE,
-                skip_existing
+                skip_existing,
             )
-            
+
             if progress:
                 if status == "skipped":
                     progress.update(task_id, status="[cyan]exists[/cyan]", completed=1)
@@ -878,9 +918,9 @@ async def build_embedding_index_for_hypergraph(
                     progress.update(task_id, status="[green]done[/green]", completed=1)
                 else:
                     progress.update(task_id, status="[red]failed[/red]", completed=1)
-            
+
             return (conv_id, success, status)
-    
+
     # If progress bar is available, use progress bar processing
     if progress:
         # Create tasks for each conversation
@@ -890,10 +930,10 @@ async def build_embedding_index_for_hypergraph(
                 f"[cyan]Embedding Index - Conversation {i}[/cyan]",
                 total=1,
                 status="waiting",
-                start=False
+                start=False,
             )
             tasks.append((i, task_id))
-        
+
         # Parallel processing
         coroutines = [process_with_semaphore(conv_id, task_id) for conv_id, task_id in tasks]
         results = await asyncio.gather(*coroutines, return_exceptions=True)
@@ -901,6 +941,7 @@ async def build_embedding_index_for_hypergraph(
         # No progress bar mode
         coroutines = []
         for i in range(config.num_conv):
+
             async def simple_process(conv_id):
                 loop = asyncio.get_event_loop()
                 return await loop.run_in_executor(
@@ -913,11 +954,12 @@ async def build_embedding_index_for_hypergraph(
                     alpha,
                     aggregate_type,
                     BATCH_SIZE,
-                    skip_existing
+                    skip_existing,
                 )
+
             coroutines.append(simple_process(i))
         results = await asyncio.gather(*coroutines, return_exceptions=True)
-    
+
     # Summarize results
     completed_count = 0
     skipped_count = 0
@@ -934,18 +976,18 @@ async def build_embedding_index_for_hypergraph(
         elif isinstance(r, Exception):
             failed_count += 1
 
-    console.print(f"\n[bold green][OK] Embedding index building complete[/bold green]")
+    console.print("\n[bold green][OK] Embedding index building complete[/bold green]")
     console.print(f"    New: {completed_count}, Skipped: {skipped_count}, Failed: {failed_count}")
 
 
 async def main():
     """Main function: build hypergraph indexes in parallel"""
     config = ExperimentConfig()
-    
-    console.print("\n[bold cyan]" + "="*80 + "[/bold cyan]")
+
+    console.print("\n[bold cyan]" + "=" * 80 + "[/bold cyan]")
     console.print("[bold cyan]Stage 3: Hypergraph Index Building[/bold cyan]")
-    console.print("[bold cyan]" + "="*80 + "[/bold cyan]\n")
-    
+    console.print("[bold cyan]" + "=" * 80 + "[/bold cyan]\n")
+
     # Configure paths
     hypergraph_dir = config.hypergraph_dir()
     bm25_save_dir = config.bm25_index_dir()
@@ -954,13 +996,13 @@ async def main():
     # Create save directories
     bm25_save_dir.mkdir(parents=True, exist_ok=True)
     emb_save_dir.mkdir(parents=True, exist_ok=True)
-    
+
     # Concurrency setting
     max_concurrent_tasks = 1
-    
+
     # Checkpoint resume setting: whether to skip existing index files
     skip_existing = True  # True: skip existing files; False: force regeneration of all indexes
-    
+
     console.print(f"[bold]Experiment name:[/bold] {config.experiment_name}")
     console.print(f"[bold]Hypergraph directory:[/bold] {hypergraph_dir}")
     console.print(f"[bold]BM25 index save directory:[/bold] {bm25_save_dir}")
@@ -968,13 +1010,15 @@ async def main():
     console.print(f"[bold]Number of conversations:[/bold] {config.num_conv}")
     console.print(f"[bold]Concurrency:[/bold] {max_concurrent_tasks}")
     console.print(f"[bold]Checkpoint resume:[/bold] {'Enabled' if skip_existing else 'Disabled'}\n")
-    
+
     # Create progress bar
     with Progress(
         SpinnerColumn(),
         TextColumn("[bold blue]{task.description}"),
         BarColumn(),
-        TextColumn("[progress.percentage]{task.completed:>3}/{task.total:<3}"),  # Right-align completed count, left-align total count
+        TextColumn(
+            "[progress.percentage]{task.completed:>3}/{task.total:<3}"
+        ),  # Right-align completed count, left-align total count
         TextColumn("•"),
         TimeElapsedColumn(),
         TextColumn("•"),
@@ -982,41 +1026,40 @@ async def main():
         TextColumn("•"),
         TextColumn("[bold]{task.fields[status]}"),
         console=console,
-        transient=False
+        transient=False,
     ) as progress:
         # Build BM25 index
         await build_bm25_index_for_hypergraph(
-            config, 
-            hypergraph_dir, 
+            config,
+            hypergraph_dir,
             bm25_save_dir,
             progress=progress,
             max_workers=max_concurrent_tasks,
-            skip_existing=skip_existing
+            skip_existing=skip_existing,
         )
-        
+
         # Build vector embedding index (if retrieval type requires vectors)
-        retrieval_type = getattr(config, 'retrieval_type', 'rrf').lower()
-        need_emb = retrieval_type in ('vector', 'rrf')
+        retrieval_type = getattr(config, "retrieval_type", "rrf").lower()
+        need_emb = retrieval_type in ("vector", "rrf")
         if need_emb:
             # Read parameters from configuration
-            aggregate_type = getattr(config, 'hyperedge_emb_aggregate_type', 'mean')
-            alpha = getattr(config, 'node_emb_update_weight', 1.0)
+            aggregate_type = getattr(config, "hyperedge_emb_aggregate_type", "mean")
+            alpha = getattr(config, "node_emb_update_weight", 1.0)
             await build_embedding_index_for_hypergraph(
-                config, 
-                hypergraph_dir, 
+                config,
+                hypergraph_dir,
                 emb_save_dir,
                 alpha=alpha,
                 aggregate_type=aggregate_type,
                 progress=progress,
                 max_workers=max_concurrent_tasks,
-                skip_existing=skip_existing
+                skip_existing=skip_existing,
             )
-    
-    console.print("\n[bold cyan]" + "="*80 + "[/bold cyan]")
+
+    console.print("\n[bold cyan]" + "=" * 80 + "[/bold cyan]")
     console.print("[bold cyan]All Hypergraph Index Building Complete![/bold cyan]")
-    console.print("[bold cyan]" + "="*80 + "[/bold cyan]\n")
+    console.print("[bold cyan]" + "=" * 80 + "[/bold cyan]\n")
 
 
 if __name__ == "__main__":
     asyncio.run(main())
-

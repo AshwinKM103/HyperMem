@@ -1,5 +1,6 @@
 import os
 from pathlib import Path
+
 from dotenv import load_dotenv
 
 # Load .env from project root
@@ -21,6 +22,20 @@ class ExperimentConfig:
     hyperedge_emb_aggregate_type: str = "sum"
     node_emb_update_weight: float = 0.5
 
+    # BM25 corpus pooling (ADR 0004 G6): "pooled" matches the code as originally found (one
+    # BM25Okapi/IDF over facts+episodes+topics combined); "per_level" is the variant under
+    # LoCoMo before/after evaluation (one BM25Okapi per node type). Paper is silent on this,
+    # so "pooled" stays the default until a comparison run picks a winner.
+    bm25_indexing_mode: str = os.environ.get("HYPERMEM_BM25_INDEXING_MODE", "pooled")
+
+    # Hyperedge weight fusion at retrieval (ADR 0004 G4): when True, w^E/w^F (paid for at
+    # extraction time) are fused into the BM25/vector scores at retrieval; when False, scores
+    # pass through unmodified (the code as originally found). Default False until a LoCoMo
+    # before/after run justifies the LLM cost.
+    fuse_hyperedge_weights: bool = (
+        os.environ.get("HYPERMEM_FUSE_HYPEREDGE_WEIGHTS", "false").lower() == "true"
+    )
+
     embedding_config: dict = {
         "model_name": "Qwen3-Embedding-4B",
         "base_url": os.environ.get("EMBEDDING_BASE_URL", "http://localhost:11810/v1"),
@@ -34,8 +49,8 @@ class ExperimentConfig:
 
     retrieval_config: dict = {
         "initial_candidates": int(os.environ.get("HYPERMEM_INITIAL_CANDIDATES", "100")),
-        "topic_top_k": int(os.environ.get("HYPERMEM_TOPIC_TOP_K", "15")),
-        "episode_top_k": int(os.environ.get("HYPERMEM_EPISODE_TOP_K", "20")),
+        "topic_top_k": int(os.environ.get("HYPERMEM_TOPIC_TOP_K", "10")),
+        "episode_top_k": int(os.environ.get("HYPERMEM_EPISODE_TOP_K", "10")),
         "fact_top_k": int(os.environ.get("HYPERMEM_FACT_TOP_K", "30")),
     }
     adaptive_retrieval_config: dict = {
@@ -68,12 +83,12 @@ class ExperimentConfig:
             "topic_top_k": 10,
             "episode_top_k": 20,
             "fact_top_k": 30,
-        }
+        },
     }
 
     temporal_enhancement: bool = True
 
-    use_reranker: bool = os.environ.get("HYPERMEM_USE_RERANKER", "false").lower() == "true"
+    use_reranker: bool = os.environ.get("HYPERMEM_USE_RERANKER", "true").lower() == "true"
     reranker_config: dict = {
         "model_name": "Qwen3-Reranker-4B",
         "base_url": os.environ.get("RERANKER_BASE_URL", "http://localhost:12810"),
@@ -108,7 +123,7 @@ class ExperimentConfig:
             "api_key": "unused",
             "temperature": 0,
             "max_tokens": 20000,
-        }
+        },
     }
 
     judge_llm_config: dict = {
@@ -158,17 +173,19 @@ class ExperimentConfig:
 def _build_experiment_name():
     parts = [ExperimentConfig.experiment_name]
 
-    if ExperimentConfig.retrieval_type in ('vector', 'rrf'):
+    if ExperimentConfig.retrieval_type in ("vector", "rrf"):
         parts.append(ExperimentConfig.hyperedge_emb_aggregate_type)
         parts.append(f"alpha{ExperimentConfig.node_emb_update_weight}")
 
-    if ExperimentConfig.retrieval_type in ('vector', 'rrf'):
+    if ExperimentConfig.retrieval_type in ("vector", "rrf"):
         parts.append(f"{ExperimentConfig.retrieval_type.upper()}")
         if ExperimentConfig.rerank_type == "ada":
             parts.append(ExperimentConfig.rerank_type)
         else:
             rc = ExperimentConfig.retrieval_config
-            parts.append(f"{ExperimentConfig.rerank_type}-{rc['initial_candidates']}-{rc['topic_top_k']}-{rc['episode_top_k']}-{rc['fact_top_k']}")
+            parts.append(
+                f"{ExperimentConfig.rerank_type}-{rc['initial_candidates']}-{rc['topic_top_k']}-{rc['episode_top_k']}-{rc['fact_top_k']}"
+            )
     else:
         parts.append(ExperimentConfig.retrieval_type)
     parts.append(f"r{ExperimentConfig.hypergraph_retrieval_output_type}")
@@ -181,5 +198,6 @@ def _build_experiment_name():
     parts.append(f"{ExperimentConfig.answer_type}")
 
     return "_".join(parts)
+
 
 ExperimentConfig.experiment_name = _build_experiment_name()

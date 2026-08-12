@@ -8,36 +8,43 @@ Data flow:
 raw conversations → boundary detection → episode memory generation → save
 """
 
+import asyncio
 import json
 import sys
-import uuid
-import asyncio
 import time
-from pathlib import Path
-from typing import Dict, List
+import uuid
 from datetime import datetime, timedelta
+from pathlib import Path
 
-from rich.progress import (
-    Progress, SpinnerColumn, TextColumn, BarColumn, TaskProgressColumn,
-    TimeElapsedColumn, TimeRemainingColumn, MofNCompleteColumn
-)
 from rich.console import Console
+from rich.progress import (
+    BarColumn,
+    MofNCompleteColumn,
+    Progress,
+    SpinnerColumn,
+    TaskProgressColumn,
+    TextColumn,
+    TimeElapsedColumn,
+    TimeRemainingColumn,
+)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 
 from hypermem.config import ExperimentConfig
-from hypermem.llm.llm_provider import LLMProvider
-from hypermem.types import RawDataType, Episode
-from hypermem.extractors.episode_extractor import RawData
 from hypermem.extractors.conv_episode_extractor import (
-    ConvEpisodeExtractor, ConvEpisodeExtractRequest
+    ConvEpisodeExtractor,
+    ConvEpisodeExtractRequest,
 )
-from hypermem.utils.datetime_utils import to_iso_format, from_iso_format, get_now_with_timezone
+from hypermem.extractors.episode_extractor import RawData
+from hypermem.llm.llm_provider import LLMProvider
+from hypermem.types import Episode, RawDataType
+from hypermem.utils.datetime_utils import from_iso_format, get_now_with_timezone, to_iso_format
 
 console = Console()
 
 
 # ==================== Data Loading ====================
+
 
 def parse_locomo_timestamp(timestamp_str: str) -> datetime:
     """Parse LoCoMo timestamp format (e.g. '3:00 PM on 14 March, 2024') to datetime."""
@@ -45,29 +52,34 @@ def parse_locomo_timestamp(timestamp_str: str) -> datetime:
     return datetime.strptime(timestamp_str, "%I:%M %p on %d %B, %Y")
 
 
-def load_locomo_raw_data(locomo_data_path: str) -> Dict[str, list]:
+def load_locomo_raw_data(locomo_data_path: str) -> dict[str, list]:
     """
     Load LoCoMo dataset and convert to message lists per conversation.
 
     Returns:
         Dict mapping conversation ID to list of message dicts
     """
-    with open(locomo_data_path, "r", encoding="utf-8") as f:
+    with open(locomo_data_path, encoding="utf-8") as f:
         data = json.load(f)
 
     raw_data_dict = {}
-    conversations = [data[i]['conversation'] for i in range(len(data))]
+    conversations = [data[i]["conversation"] for i in range(len(data))]
     print(f"   [INFO] Found {len(conversations)} conversations")
 
     for con_id, conversation in enumerate(conversations):
         messages = []
         session_keys = sorted(
-            [key for key in conversation
-             if key.startswith("session_") and not key.endswith("_date_time")]
+            [
+                key
+                for key in conversation
+                if key.startswith("session_") and not key.endswith("_date_time")
+            ]
         )
 
         print(f"   [INFO] Found {len(session_keys)} sessions")
-        print(f"   [INFO] Speakers: {conversation.get('speaker_a', 'Unknown')} & {conversation.get('speaker_b', 'Unknown')}")
+        print(
+            f"   [INFO] Speakers: {conversation.get('speaker_a', 'Unknown')} & {conversation.get('speaker_b', 'Unknown')}"
+        )
 
         speaker_name_to_id = {}
         for session_key in session_keys:
@@ -83,7 +95,9 @@ def load_locomo_raw_data(locomo_data_path: str) -> Dict[str, list]:
 
                     speaker_name = msg["speaker"]
                     if speaker_name not in speaker_name_to_id:
-                        speaker_name_to_id[speaker_name] = f"{speaker_name.lower().replace(' ', '_')}_{con_id}"
+                        speaker_name_to_id[speaker_name] = (
+                            f"{speaker_name.lower().replace(' ', '_')}_{con_id}"
+                        )
 
                     content = msg["text"]
                     if msg.get("img_url"):
@@ -111,14 +125,15 @@ def load_locomo_raw_data(locomo_data_path: str) -> Dict[str, list]:
     return raw_data_dict
 
 
-def convert_conversation_to_raw_data_list(conversation: list) -> List[RawData]:
+def convert_conversation_to_raw_data_list(conversation: list) -> list[RawData]:
     return [RawData(content=msg, data_id=str(uuid.uuid4())) for msg in conversation]
 
 
 # ==================== Episode Extraction ====================
 
+
 async def episode_extraction_from_conversation(
-    raw_data_list: List[RawData],
+    raw_data_list: list[RawData],
     llm_provider: LLMProvider = None,
     episode_extractor: ConvEpisodeExtractor = None,
     smart_mask: bool = True,
@@ -168,14 +183,26 @@ async def episode_extraction_from_conversation(
                 result = await episode_extractor.extract_episode(request)
                 break
             except Exception as e:
-                console.print(f"  [yellow][!] Conv-{conv_id} msg {idx}: retry {i+1}/5: {e}[/yellow]")
+                console.print(
+                    f"  [yellow][!] Conv-{conv_id} msg {idx}: retry {i + 1}/5: {e}[/yellow]"
+                )
                 if i == 4:
                     raise RuntimeError("Episode extraction failed after 5 retries")
                 continue
 
-        episode_result = result[0]
+        episode_result, status_result = result
+        should_wait = status_result.should_wait if status_result is not None else True
 
         if episode_result is None:
+            # should_wait distinguishes "event still unfolding, keep buffering as-is" (paper
+            # §3.2.1) from other reasons the extractor returned no episode (filtered message,
+            # retry path); both currently buffer identically, but the signal is now preserved
+            # for extraction-stats fidelity rather than being discarded at this call site.
+            if not should_wait:
+                console.print(
+                    f"  [yellow][!] Conv-{conv_id} msg {idx}: episode_result is None with "
+                    f"should_wait=False (non-boundary reason, not 'still unfolding')[/yellow]"
+                )
             history_raw_data_list.append(raw_data)
         elif isinstance(episode_result, Episode):
             if smart_mask_flag:
@@ -210,8 +237,12 @@ async def episode_extraction_from_conversation(
             episode = await episode_extractor._generate_episode_memory(episode, processed_data)
             episode.original_data = processed_data
         except Exception as e:
-            console.print(f"  [yellow][!] Final segment episode memory generation failed: {e}[/yellow]")
-            episode.original_data = [episode_extractor._data_process(rd) for rd in history_raw_data_list]
+            console.print(
+                f"  [yellow][!] Final segment episode memory generation failed: {e}[/yellow]"
+            )
+            episode.original_data = [
+                episode_extractor._data_process(rd) for rd in history_raw_data_list
+            ]
             episode.original_data = [d for d in episode.original_data if d is not None]
 
         episode_list.append(episode)
@@ -220,6 +251,7 @@ async def episode_extraction_from_conversation(
 
 
 # ==================== Single Conversation Processing ====================
+
 
 async def process_single_conversation(
     conv_id: str,
@@ -248,7 +280,7 @@ async def process_single_conversation(
 
         # Normalize timestamps before saving
         for ep in episode_list:
-            if hasattr(ep, 'timestamp'):
+            if hasattr(ep, "timestamp"):
                 ts = ep.timestamp
                 if isinstance(ts, (int, float)):
                     ep.timestamp = datetime.fromtimestamp(ts)
@@ -264,21 +296,23 @@ async def process_single_conversation(
             json.dump(episode_dicts, f, ensure_ascii=False, indent=2)
 
         if progress_counter:
-            progress_counter['completed'] += 1
+            progress_counter["completed"] += 1
 
         return conv_id, episode_list
 
     except Exception as e:
         console.print(f"\n[red][ERROR] Conversation {conv_id} failed: {e}[/red]")
         if progress_counter:
-            progress_counter['completed'] += 1
-            progress_counter['failed'] += 1
+            progress_counter["completed"] += 1
+            progress_counter["failed"] += 1
         import traceback
+
         traceback.print_exc()
         return conv_id, []
 
 
 # ==================== Main ====================
+
 
 async def main():
     config = ExperimentConfig()
@@ -289,7 +323,7 @@ async def main():
     save_dir = config.episodes_dir()
     save_dir.mkdir(parents=True, exist_ok=True)
 
-    console.print(f"\n[bold cyan]" + "=" * 80 + "[/bold cyan]")
+    console.print("\n[bold cyan]" + "=" * 80 + "[/bold cyan]")
     console.print("[bold cyan]Stage 1: Memory Extraction (Episode Boundary Detection)[/bold cyan]")
     console.print("[bold cyan]" + "=" * 80 + "[/bold cyan]\n")
 
@@ -312,11 +346,7 @@ async def main():
         max_tokens=config.llm_config[llm_service]["max_tokens"],
     )
 
-    progress_counter = {
-        'total': len(raw_data_dict),
-        'completed': 0,
-        'failed': 0
-    }
+    progress_counter = {"total": len(raw_data_dict), "completed": 0, "failed": 0}
 
     start_time = time.time()
 
@@ -369,16 +399,20 @@ async def main():
 
         async def run_with_completion(task, conv_id):
             result = await task
-            progress.update(conversation_tasks[conv_id],
-                            status="[green]Done[/green]",
-                            completed=progress.tasks[conversation_tasks[conv_id]].total)
+            progress.update(
+                conversation_tasks[conv_id],
+                status="[green]Done[/green]",
+                completed=progress.tasks[conversation_tasks[conv_id]].total,
+            )
             progress.update(main_task, advance=1)
             return result
 
-        results = await asyncio.gather(*[
-            run_with_completion(task, conv_id)
-            for (conv_id, _), task in zip(raw_data_dict.items(), updated_tasks)
-        ])
+        results = await asyncio.gather(
+            *[
+                run_with_completion(task, conv_id)
+                for (conv_id, _), task in zip(raw_data_dict.items(), updated_tasks)
+            ]
+        )
 
         progress.update(main_task, status="[green]Completed[/green]")
 
@@ -397,7 +431,9 @@ async def main():
     console.print(f"   [SUCCESS] Conversations: {successful}/{len(raw_data_dict)}", style="green")
     console.print(f"   [INFO] Total episodes: {len(all_episodes)}", style="blue")
     console.print(f"   [TIME] Elapsed: {elapsed:.2f}s", style="yellow")
-    console.print(f"   [TIME] Average per conversation: {elapsed / len(raw_data_dict):.2f}s", style="cyan")
+    console.print(
+        f"   [TIME] Average per conversation: {elapsed / len(raw_data_dict):.2f}s", style="cyan"
+    )
     console.print("=" * 60, style="dim")
 
     # Save summary
@@ -414,9 +450,7 @@ async def main():
         "total_episodes": len(all_episodes),
         "processing_time_seconds": elapsed,
         "average_time_per_conversation": elapsed / len(raw_data_dict),
-        "conversation_results": {
-            conv_id: len(ep_list) for conv_id, ep_list in results
-        }
+        "conversation_results": {conv_id: len(ep_list) for conv_id, ep_list in results},
     }
     summary_info_file = save_dir / "processing_summary.json"
     with open(summary_info_file, "w", encoding="utf-8") as f:
