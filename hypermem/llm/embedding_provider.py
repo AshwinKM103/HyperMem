@@ -1,3 +1,9 @@
+"""Embedding provider for converting text to vector embeddings.
+
+Provides HTTP-based client for embedding APIs (e.g., Qwen3-Embedding models).
+Includes cosine similarity computation and automatic retry logic for resilience.
+"""
+
 from __future__ import annotations
 
 import time
@@ -10,9 +16,30 @@ from urllib3.util.retry import Retry
 
 
 class EmbeddingProvider:
+    """Client for remote embedding service via HTTP API.
+
+    Converts text to embeddings using Qwen3-Embedding or compatible API.
+    Includes automatic retry logic with exponential backoff and cosine similarity.
+
+    Attributes:
+        base_url: HTTP endpoint for embedding requests (e.g., http://localhost:11000/v1/embeddings).
+        model_name: Name of the embedding model (e.g., Qwen3-Embedding-4B).
+        timeout: Request timeout in seconds (default: 120).
+        max_retries: Maximum retry attempts on connection failures (default: 5).
+        session: Requests session with retry strategy configured.
+    """
+
     def __init__(
         self, base_url: str, model_name: str, timeout: int = 120, max_retries: int = 5
     ) -> None:
+        """Initialize embedding provider.
+
+        Args:
+            base_url: HTTP endpoint for the embedding API.
+            model_name: Model name to use (validated to contain 'Qwen3').
+            timeout: Request timeout in seconds.
+            max_retries: Number of retry attempts.
+        """
         self.base_url = base_url
         self.model_name = model_name
         self.timeout = timeout
@@ -60,6 +87,21 @@ class EmbeddingProvider:
         return similarity_scores
         
     def embed(self, texts: list[str]) -> list[list[float]]:
+        """Convert a batch of text strings to embeddings.
+
+        Sends texts to the embedding API and retrieves their vector representations.
+        Automatically retries on connection errors with exponential backoff.
+
+        Args:
+            texts: List of text strings to embed.
+
+        Returns:
+            List of embedding vectors (each is a list of floats).
+
+        Raises:
+            ValueError: If model is not a Qwen3-Embedding variant.
+            RuntimeError: If all retry attempts fail.
+        """
         if 'Qwen3' not in self.model_name:
             raise ValueError(f"Model {self.model_name} is not supported, only Qwen3-Embedding series models is supported")
 

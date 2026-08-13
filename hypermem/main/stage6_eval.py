@@ -1,3 +1,9 @@
+"""Stage 6: Final evaluation of response quality.
+
+Computes evaluation metrics on generated responses including BLEU, ROUGE-L,
+METEOR, BERTScore, and semantic similarity. Generates evaluation reports.
+"""
+
 import asyncio
 import json
 import logging

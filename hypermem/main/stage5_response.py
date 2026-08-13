@@ -1,3 +1,11 @@
+"""Stage 5: Response generation using retrieved hypergraph context.
+
+Generates natural language answers to queries using the context retrieved in Stage 4.
+Uses LLM-based answer generation with retrieved facts, episodes, and topics.
+
+This is the final generation stage before evaluation.
+"""
+
 from __future__ import annotations
 
 import asyncio

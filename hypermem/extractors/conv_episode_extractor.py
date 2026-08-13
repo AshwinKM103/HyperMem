@@ -41,7 +41,18 @@ logger = get_logger(__name__)
 
 @dataclass
 class BoundaryDetectionResult:
-    """Boundary detection result."""
+    """Result of episode boundary detection in conversation.
+
+    Indicates whether the conversation should end an episode, wait for more data,
+    and provides reasoning and confidence scores for the decision.
+
+    Attributes:
+        should_end: True if an episode boundary was detected, False otherwise.
+        should_wait: True if more data is needed before decision, False otherwise.
+        reasoning: Explanation for the boundary decision.
+        confidence: Confidence score (0.0-1.0) of the boundary detection.
+        topic_summary: Optional summary of the episode topic (if boundary detected).
+    """
     should_end: bool
     should_wait: bool
     reasoning: str
@@ -51,22 +62,54 @@ class BoundaryDetectionResult:
 
 @dataclass
 class ConvEpisodeExtractRequest(EpisodeExtractRequest):
+    """Request to extract episodes from conversation data.
+
+    Extends EpisodeExtractRequest with conversation-specific semantics.
+    All fields inherited from EpisodeExtractRequest.
+    """
     pass
 
 
 class ConvEpisodeExtractor(EpisodeExtractor):
+    """Extracts episodes from conversation transcripts.
+
+    Detects natural episode boundaries in conversation data using LLM-based
+    boundary detection. Formats conversation text, extracts participants,
+    and generates episode summaries and metadata.
+
+    Attributes:
+        llm_provider: LLM provider instance for boundary detection and summary generation.
+        raw_data_type: Always RawDataType.CONVERSATION.
+    """
+
     def __init__(
         self,
         llm_provider: LLMProvider = LLMProvider,  # type: ignore[assignment]
         **llm_kwargs: Any,
     ) -> None:
+        """Initialize conversation episode extractor.
+
+        Args:
+            llm_provider: LLM provider instance for extraction (defaults to LLMProvider class).
+            **llm_kwargs: Additional keyword arguments for the LLM provider.
+        """
         super().__init__(RawDataType.CONVERSATION, llm_provider, **llm_kwargs)
         self.llm_provider = llm_provider
 
     # ==================== Participant Extraction ====================
 
     def _extract_participant_ids(self, chat_raw_data_list: list[dict[str, Any]]) -> list[str]:
-        """Extract all participant IDs from chat data."""
+        """Extract all participant IDs from chat data.
+
+        Scans message dicts for 'speaker_id' and 'referList' fields to collect
+        all unique participants in the conversation.
+
+        Args:
+            chat_raw_data_list: List of message dicts with speaker and refer info.
+
+        Returns:
+            List of unique participant IDs found in the data.
+        """
         participant_ids = set()
 
         for raw_data in chat_raw_data_list:
@@ -90,7 +133,18 @@ class ConvEpisodeExtractor(EpisodeExtractor):
     def _format_conversation_dicts(
         self, messages: list[dict[str, Any]], include_timestamps: bool = False
     ) -> str:
-        """Format conversation from message dictionaries into plain text."""
+        """Format conversation from message dictionaries into plain text.
+
+        Converts a list of message dicts to a readable text format with
+        optional timestamps. Skips messages without content.
+
+        Args:
+            messages: List of message dicts with 'speaker_name', 'content', 'timestamp' keys.
+            include_timestamps: If True, prepend ISO timestamps to each message.
+
+        Returns:
+            Newline-separated conversation text.
+        """
         lines = []
         for i, msg in enumerate(messages):
             content = msg.get("content", "")

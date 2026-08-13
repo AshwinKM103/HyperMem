@@ -1,3 +1,8 @@
+"""Prompt templates for generating answers from retrieved memory context.
+
+Provides LLM prompts for synthesizing answers to user queries using retrieved
+facts, episodes, and topics from the hypergraph memory system.
+"""
 
 ANSWER_PROMPT_NEMORI = """
 You are an intelligent memory assistant tasked with retrieving accurate information from episodic memories.

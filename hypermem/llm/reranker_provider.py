@@ -20,9 +20,30 @@ from urllib3.util.retry import Retry
 
 
 class RerankerProvider:
+    """HTTP client for Qwen3-Reranker relevance scoring via vLLM API.
+
+    Scores query-document pairs using the Qwen3-Reranker model to determine
+    relevance. Uses logprob-based probability extraction for "yes" tokens.
+
+    Attributes:
+        base_url: vLLM server endpoint (e.g., http://localhost:8000).
+        model_name: Reranker model name (must contain 'Qwen3').
+        timeout: Request timeout in seconds (default: 120).
+        max_retries: Maximum retry attempts on connection failures (default: 10).
+        session: Requests session with retry strategy.
+    """
+
     def __init__(
         self, base_url: str, model_name: str, timeout: int = 120, max_retries: int = 10
     ) -> None:
+        """Initialize reranker provider.
+
+        Args:
+            base_url: HTTP endpoint for vLLM server.
+            model_name: Model name (validated to contain 'Qwen3').
+            timeout: Request timeout in seconds.
+            max_retries: Retry attempts on connection failure.
+        """
         self.base_url = base_url
         self.model_name = model_name
         self.timeout = timeout
@@ -43,9 +64,23 @@ class RerankerProvider:
     def rerank(
         self, queries: list[str], docs: list[str], instruction: str | None = None
     ) -> list[float]:
-        """Rerank documents against queries using Qwen3-Reranker via completions API + logprobs.
+        """Score relevance of documents for queries using Qwen3-Reranker.
 
-        Aligned with official vLLM usage from HuggingFace model card.
+        Sends batch query-document pairs to the reranker API and extracts
+        relevance scores from the "yes" token logprobs. Includes automatic
+        retry logic with exponential backoff.
+
+        Args:
+            queries: List of query strings (parallel to docs).
+            docs: List of document strings (parallel to queries).
+            instruction: Optional custom instruction for relevance (defaults to standard).
+
+        Returns:
+            List of relevance scores (0.0-1.0) where 1.0 is most relevant.
+
+        Raises:
+            ValueError: If model is not a Qwen3-Reranker variant.
+            ConnectionError: If all retry attempts fail.
         """
         if 'Qwen3' not in self.model_name:
             raise ValueError(f"Model {self.model_name} is not supported, only Qwen3-Reranker series models is supported")

@@ -1,4 +1,8 @@
-# Topic-based Fact Extraction Prompts
+"""Prompt templates for fact extraction from topics.
+
+Provides LLM prompts for extracting queryable facts from topics and assigning
+semantic roles and importance weights to facts.
+"""
 
 # ========== Fact Extraction Prompt ==========
 

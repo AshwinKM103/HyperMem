@@ -47,17 +47,31 @@ logger = get_logger(__name__)
 
 @dataclass
 class FactExtractResult:
-    """Fact extraction result"""
+    """Result of Stage 1 fact extraction from a topic.
+
+    Bundles extracted facts, reasoning, and statistics for all facts
+    derived from a topic and its associated episodes.
+
+    Attributes:
+        topic_id: ID of the topic from which facts were extracted.
+        facts: List of extracted Fact objects (complete statements answering queries).
+        reasoning: Optional explanation of extraction decisions.
+        fact_count: Number of facts extracted (computed in __post_init__).
+    """
     topic_id: str
     facts: list[Fact]
     reasoning: str = ""
-    
+
     def __post_init__(self) -> None:
-        """Compute statistics"""
+        """Compute statistics."""
         self.fact_count = len(self.facts)
 
     def to_dict(self) -> dict[str, Any]:
-        """Convert to dictionary format"""
+        """Convert to dictionary format.
+
+        Returns:
+            Dict with topic_id, fact_count, facts, and reasoning.
+        """
         return {
             "topic_id": self.topic_id,
             "fact_count": self.fact_count,
@@ -66,13 +80,27 @@ class FactExtractResult:
         }
     
     def get_facts_as_text(self) -> list[str]:
-        """Get text representations of all facts"""
+        """Get text representations of all facts.
+
+        Returns:
+            List of string representations of facts.
+        """
         return [fact.to_text() for fact in self.facts]
 
 
 @dataclass
 class RoleAssignmentResult:
-    """Role assignment result"""
+    """Result of Stage 2 role and weight assignment for facts.
+
+    Assigns semantic roles and importance weights to extracted facts
+    within the context of a topic and episode.
+
+    Attributes:
+        fact_roles: Mapping of fact_id to FactRole (e.g., PRIMARY, SUPPORTING).
+        fact_weights: Mapping of fact_id to importance weight (0.0-1.0).
+        extraction_confidence: Confidence score for extraction quality.
+        reasoning: Explanation of role and weight assignments.
+    """
     fact_roles: dict[str, FactRole]  # fact_id -> role
     fact_weights: dict[str, float]     # fact_id -> weight
     extraction_confidence: float
@@ -81,16 +109,27 @@ class RoleAssignmentResult:
 
 @dataclass
 class FactHyperedgeExtractResult:
-    """Fact hyperedge extraction result"""
+    """Fact hyperedge for a topic-episode connection.
+
+    Represents the fact extraction results as a hyperedge in the hypergraph,
+    connecting facts (nodes) to a topic-episode pair (hyperedge tail).
+
+    Attributes:
+        topic_id: ID of the topic.
+        episode_id: ID of the episode.
+        fact_hyperedge: FactHyperedge object (or None if extraction failed).
+        role_assignment_result: Optional result of role/weight assignment.
+        fact_count: Number of facts in the hyperedge (computed in __post_init__).
+    """
     topic_id: str
     episode_id: str
     fact_hyperedge: FactHyperedge | None
-    
+
     role_assignment_result: RoleAssignmentResult | None = None
     fact_count: int = 0
-    
+
     def __post_init__(self) -> None:
-        """Compute statistics"""
+        """Compute statistics."""
         if self.fact_hyperedge:
             self.fact_count = len(self.fact_hyperedge.relation)
 

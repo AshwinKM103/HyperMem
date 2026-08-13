@@ -27,7 +27,10 @@ except ImportError:  # pragma: no cover - exercised when the optional extra isn'
 
 
 class MetricPhase(str, Enum):
-    """One entry per HyperMem pipeline stage, plus a catch-all for cross-stage summaries."""
+    """Enumeration of metric phases corresponding to HyperMem pipeline stages.
+
+    Each stage has an associated metric phase for tracking stage-specific metrics.
+    """
 
     STAGE1_EXTRACTION = "stage1_extraction"
     STAGE2_HG_EXTRACTION = "stage2_hg_extraction"
@@ -39,6 +42,17 @@ class MetricPhase(str, Enum):
 
 @dataclass
 class StageMetrics:
+    """Metrics collected from a single pipeline stage.
+
+    Bundles scalar metrics (timings, counts) and histogram metrics (distributions)
+    with a timestamp for tracking when the metrics were recorded.
+
+    Attributes:
+        phase: MetricPhase indicating which stage these metrics are from.
+        scalar_metrics: Dict of scalar metric name to value (e.g., elapsed time).
+        histogram_metrics: Dict of histogram metric name to list of values.
+        timestamp: ISO format timestamp when metrics were recorded.
+    """
     phase: MetricPhase
     scalar_metrics: dict[str, float] = field(default_factory=dict)
     histogram_metrics: dict[str, list[float]] = field(default_factory=dict)
@@ -46,12 +60,30 @@ class StageMetrics:
 
 
 class MetricsTracker:
+    """Tracks and logs metrics for HyperMem pipeline stages.
+
+    Logs metrics to JSONL file and optionally to Weights & Biases (wandb).
+    Always writes to local file for auditability even when wandb is unavailable.
+
+    Attributes:
+        experiment_id: Unique identifier for the experiment run.
+        config: ExperimentConfig with results directory settings.
+        use_wandb: True if wandb is enabled and available.
+    """
+
     def __init__(
         self,
         experiment_id: str,
         config: ExperimentConfig,
         use_wandb: bool = False,
     ) -> None:
+        """Initialize metrics tracker.
+
+        Args:
+            experiment_id: Unique experiment identifier.
+            config: ExperimentConfig with directory settings.
+            use_wandb: Enable wandb logging if available (default: False).
+        """
         self.experiment_id = experiment_id
         self.config = config
         self.use_wandb = use_wandb and wandb is not None

@@ -25,6 +25,20 @@ logger = logging.getLogger(__name__)
 
 @dataclass
 class EvalConfig:
+    """Configuration for evaluation run.
+
+    Specifies checkpoint and test set paths, evaluation name, and which stages
+    to evaluate (retrieval stages 3-4, response stages 5-6).
+
+    Attributes:
+        checkpoint_dir: Directory containing stage checkpoints from PipelineRunner.
+        test_set_path: Path to test set JSON file with queries and gold answers.
+        eval_name: Name/label for this evaluation run.
+        eval_stage3: Evaluate stage 3 (hypergraph indexing).
+        eval_stage4: Evaluate stage 4 (hypergraph retrieval).
+        eval_stage5: Evaluate stage 5 (response generation).
+        eval_stage6: Evaluate stage 6 (final evaluation).
+    """
     checkpoint_dir: Path
     test_set_path: Path
     eval_name: str = "default_eval"
@@ -34,15 +48,41 @@ class EvalConfig:
     eval_stage6: bool = True
 
     def __post_init__(self) -> None:
+        """Convert string paths to Path objects."""
         self.checkpoint_dir = Path(self.checkpoint_dir)
         self.test_set_path = Path(self.test_set_path)
 
 
 class EvaluationRunner:
+    """Computes retrieval and response metrics from pipeline checkpoints and test set.
+
+    Loads checkpointed artifacts from PipelineRunner (stages 3-6) and evaluates
+    against a held-out test set using NDCG, MRR, BLEU, and ROUGE metrics.
+
+    Attributes:
+        eval_config: EvalConfig with checkpoint and test set paths.
+    """
+
     def __init__(self, eval_config: EvalConfig) -> None:
+        """Initialize evaluation runner.
+
+        Args:
+            eval_config: Configuration specifying paths and stage selection.
+        """
         self.eval_config = eval_config
 
     def run_eval(self) -> dict[str, Any]:
+        """Execute full evaluation pipeline.
+
+        Loads checkpoints, computes retrieval and response metrics, and computes
+        latency percentiles.
+
+        Returns:
+            Dict with metrics keyed by stage (retrieval, response, latency).
+
+        Raises:
+            FileNotFoundError: If test set or checkpoint files do not exist.
+        """
         if not self.eval_config.test_set_path.exists():
             raise FileNotFoundError(f"Test set not found: {self.eval_config.test_set_path}")
 

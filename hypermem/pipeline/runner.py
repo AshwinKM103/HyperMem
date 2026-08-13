@@ -68,6 +68,20 @@ STAGE_INFO: dict[int, dict[str, Any]] = {
 
 @dataclass
 class StageResult:
+    """Result of executing a single pipeline stage.
+
+    Captures success/failure, timing, metrics collected, and artifact paths
+    for bookkeeping and checkpoint management.
+
+    Attributes:
+        stage_num: Stage number (1-6).
+        stage_name: Human-readable stage name (e.g., 'memory_extraction').
+        success: True if stage completed successfully, False otherwise.
+        metrics: Dict of collected metrics for the stage.
+        artifact_paths: List of output artifact file paths.
+        elapsed_seconds: Wall-clock time to execute the stage.
+        error: Error message if stage failed (None on success).
+    """
     stage_num: int
     stage_name: str
     success: bool
@@ -78,9 +92,24 @@ class StageResult:
 
 
 class PipelineRunner:
-    """Runs the enabled HyperMem stages sequentially, checkpointing after each."""
+    """Orchestrates sequential execution of HyperMem pipeline stages.
+
+    Manages stage environment setup, checkpoint save/load, metrics tracking,
+    and subprocess invocation for stages 1-6. Translates Hydra config into
+    environment variables for subprocess isolation.
+
+    Attributes:
+        cfg: Hydra DictConfig with experiment settings.
+        checkpoint_manager: Manages checkpoint save/restore across stages.
+        metrics_tracker: Collects and logs metrics for each stage.
+    """
 
     def __init__(self, cfg: DictConfig) -> None:
+        """Initialize pipeline runner.
+
+        Args:
+            cfg: Hydra DictConfig with experiment configuration.
+        """
         self.cfg = cfg
         self._stage_env = self._build_stage_env(cfg)
 
