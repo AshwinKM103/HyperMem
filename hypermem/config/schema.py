@@ -1,19 +1,24 @@
 """
-Structured Hydra/OmegaConf configuration schema for HyperMem.
+Structured Hydra config schema (prepared for future structured validation, not
+currently composed into config.yaml).
 
-This module defines the typed configuration surface used by the Hydra
-composition root (``hypermem/config/config.yaml``). It is intentionally
-separate from ``hypermem/config/__init__.py`` (the existing env-var driven
-``ExperimentConfig``, preserved unchanged) so that adopting Hydra is purely
+This module defines a typed configuration surface (``HyperMemConfig`` and its
+sub-dataclasses) that mirrors the shape of ``hypermem/config/config.yaml``, and
+registers those dataclasses with Hydra's ``ConfigStore`` on import. However,
+``hypermem/config/config.yaml`` does not currently reference
+``hypermem_schema`` (or any of the per-group schemas) in its `defaults:` list,
+so composing `config.yaml` today still produces an untyped `DictConfig` — this
+module has no effect on that composition. It is kept as groundwork for wiring
+in structured validation later, and is intentionally separate from
+``hypermem/config/__init__.py`` (the existing env-var driven
+``ExperimentConfig``, preserved unchanged) so that adopting it remains purely
 additive: nothing that imports ``from hypermem.config import ExperimentConfig``
 needs to change.
 
-Usage:
-    from hydra import compose, initialize_config_dir
-    from hypermem.config import schema  # noqa: F401  (registers dataclasses)
-
-    with initialize_config_dir(config_dir=str(CONFIG_DIR), version_base=None):
-        cfg = compose(config_name="config")
+To actually compose against this schema, config.yaml's `defaults:` list would
+need `- hypermem_schema` (or the relevant per-group entries) added explicitly;
+until then, treat the dataclasses below as documentation of the intended shape,
+not as an enforced schema.
 """
 
 from dataclasses import dataclass, field
@@ -210,11 +215,16 @@ class LoggingConfig:
 
 @dataclass
 class HyperMemConfig:
-    """Root configuration composed by hypermem/config/config.yaml.
+    """Prepared root schema mirroring the intended shape of config.yaml.
 
     Top-level configuration dataclass that aggregates all sub-configurations
-    for the HyperMem pipeline. Composed by Hydra from YAML files in
-    hypermem/config/ (main config.yaml + overrides from experiment/ dir).
+    for the HyperMem pipeline. Registered with Hydra's ConfigStore under the
+    name "hypermem_schema", but hypermem/config/config.yaml's `defaults:` list
+    does not currently reference it, so composing config.yaml does not
+    actually produce a `HyperMemConfig` instance today — it returns an
+    untyped `DictConfig`, and the field names/shape here (e.g. `experiment`,
+    `llm_provider`) are not guaranteed to match config.yaml's live schema
+    (compare against config.yaml directly to check).
 
     Attributes:
         experiment: Experiment identity and dataset configuration. Controls output
@@ -226,28 +236,13 @@ class HyperMemConfig:
         logging: Logging verbosity, format, and wandb tracking. Controls output
             to console, files, and experiment tracking dashboards.
 
-    Typical usage:
-
-        >>> from hydra import compose, initialize_config_dir
-        >>> from pathlib import Path
-        >>> import os
-        >>> from hypermem.config.schema import register_configs
-        >>>
-        >>> CONFIG_DIR = Path(__file__).parent / "config"
-        >>> register_configs()  # Register structured configs
-        >>>
-        >>> # Load from config.yaml with defaults
-        >>> with initialize_config_dir(config_dir=str(CONFIG_DIR), version_base=None):
-        ...     cfg = compose(config_name="config")
-        >>>
-        >>> # Access nested config
-        >>> print(f"Experiment: {cfg.experiment.experiment_name}")
-        >>> print(f"LLM: {cfg.llm_provider.model}")
-        >>> print(f"Logging level: {cfg.logging.level}")
+    To wire this in for real: add `- hypermem_schema` to config.yaml's
+    `defaults:` list, then `compose(config_name="config")` would return a
+    `HyperMemConfig`-typed result instead of a plain `DictConfig`.
 
     See also:
         - hypermem/config/README.md — Full configuration reference
-        - hypermem/config/config.yaml — Root composition config
+        - hypermem/config/config.yaml — Root composition config (the live schema)
         - hypermem/config/defaults/ — Default values for each subsystem
         - hypermem/config/experiment/ — Experiment-specific overrides
     """
@@ -272,15 +267,12 @@ def register_configs() -> None:
     Idempotent: ConfigStore.store() overwrites on repeated calls, so this is
     safe to call multiple times (e.g., from multiple import sites).
 
-    Typical usage:
-
-        >>> from hypermem.config.schema import register_configs
-        >>> register_configs()  # Usually automatic on import
-        >>>
-        >>> from hydra import initialize_config_dir, compose
-        >>> with initialize_config_dir(config_dir="hypermem/config", version_base=None):
-        ...     cfg = compose(config_name="config")
-        >>> # cfg is now typed as HyperMemConfig, not a plain dict
+    Note: registering these schemas makes them *available* to Hydra's
+    ConfigStore, but does not by itself change what `compose(config_name=
+    "config")` returns — that only happens if config.yaml's `defaults:` list
+    references `hypermem_schema` (or a per-group schema entry), which it does
+    not currently do. See the module docstring for the current composition
+    status.
 
     Raises:
         RuntimeError: If ConfigStore is already locked (rare; happens only if
@@ -294,6 +286,7 @@ def register_configs() -> None:
     cs.store(group="logging", name="schema", node=LoggingConfig)
 
 
-# Register on import so `initialize_config_dir` + `compose` can resolve the
-# `hypermem_schema` default referenced by config.yaml.
+# Register on import so the schemas are available in Hydra's ConfigStore for
+# any future caller that opts into structured composition (see module
+# docstring: config.yaml does not currently reference these schemas).
 register_configs()
