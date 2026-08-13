@@ -1,7 +1,0 @@
-# @package _global_
-# Mirrors the current ExperimentConfig defaults (hypermem/config/__init__.py):
-# experiment_name, dataset_path, num_conv.
-experiment:
-  experiment_name: HyperMem-v3
-  dataset_path: data/locomo10.json
-  num_conv: 10
