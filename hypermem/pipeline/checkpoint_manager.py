@@ -63,20 +63,28 @@ class CheckpointManager:
         logger.info("Saved checkpoint for stage %d -> %s", stage_num, path)
         return path
 
-    def load(self, stage_num: int) -> dict[str, Any] | None:
+    def load(
+        self, stage_num: int, *, require_success: bool = False
+    ) -> dict[str, Any] | None:
         """Load stage checkpoint.
 
         Args:
             stage_num: Stage number to load.
+            require_success: If True, return None when the checkpoint's
+                `success` field is falsy, so callers cannot mistake a
+                failed-stage checkpoint for completed state.
 
         Returns:
-            Checkpoint dict if file exists, None otherwise.
+            Checkpoint dict if the file exists (and, when
+            `require_success=True`, records success), None otherwise.
         """
         path = self._path(stage_num)
         if not path.exists():
             return None
         with path.open(encoding="utf-8") as f:
             data: dict[str, Any] = json.load(f)
+        if require_success and not data.get("success", False):
+            return None
         return data
 
     def delete(self, stage_num: int) -> None:
@@ -105,10 +113,18 @@ class CheckpointManager:
         return sorted(stage_nums)
 
     def latest_completed_stage(self) -> int | None:
-        """Get the highest completed stage number.
+        """Get the highest *successfully* completed stage number.
+
+        A checkpoint file existing only means a stage was attempted — it may have
+        failed. This walks checkpoints from highest to lowest stage number and
+        returns the first one whose payload records `success: true`, so a failed
+        stage's checkpoint is never mistaken for completed pipeline state.
 
         Returns:
-            Latest stage number with a checkpoint, or None if no checkpoints exist.
+            Latest successful stage number, or None if no checkpoint recorded success.
         """
-        stages = self.list_checkpoints()
-        return stages[-1] if stages else None
+        for stage_num in reversed(self.list_checkpoints()):
+            payload = self.load(stage_num)
+            if payload is not None and payload.get("success", False):
+                return stage_num
+        return None

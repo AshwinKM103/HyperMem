@@ -101,6 +101,11 @@ class EvaluationRunner:
         return metrics
 
     def _load_checkpoints(self) -> dict[int, dict[str, Any]]:
+        """Load checkpoints, skipping any that record a failed stage.
+
+        Evaluation must never be computed against a failed stage's artifacts, since
+        those artifacts may be partial or absent.
+        """
         checkpoints: dict[int, dict[str, Any]] = {}
         if not self.eval_config.checkpoint_dir.exists():
             logger.warning("Checkpoint dir does not exist: %s", self.eval_config.checkpoint_dir)
@@ -111,7 +116,13 @@ class EvaluationRunner:
             except (IndexError, ValueError):
                 continue
             with path.open(encoding="utf-8") as f:
-                checkpoints[stage_num] = json.load(f)
+                payload: dict[str, Any] = json.load(f)
+            if not payload.get("success", False):
+                logger.warning(
+                    "Skipping checkpoint for stage %d: recorded as failed", stage_num
+                )
+                continue
+            checkpoints[stage_num] = payload
         return checkpoints
 
     def _load_test_set(self) -> list[dict[str, Any]]:
