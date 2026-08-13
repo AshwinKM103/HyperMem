@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Any, Dict, Optional
+from typing import Any
 
 from .openai_provider import OpenAIProvider
 
@@ -16,9 +16,9 @@ class LLMProvider:
     async def generate(
         self,
         prompt: str,
-        temperature: Optional[float] = None,
-        extra_body: Optional[Dict[str, Any]] = None,
-        response_format: Optional[Dict[str, Any]] = None,
+        temperature: float | None = None,
+        extra_body: dict[str, Any] | None = None,
+        response_format: dict[str, Any] | None = None,
     ) -> str:
         return await self.provider.generate(
             prompt,
@@ -28,10 +28,10 @@ class LLMProvider:
             max_tokens=self.provider.max_tokens,
         )
 
-    def get_accumulated_stats(self) -> Optional[Dict[str, Any]]:
+    def get_accumulated_stats(self) -> dict[str, Any] | None:
         """Get accumulated statistics"""
         if hasattr(self.provider, 'get_accumulated_stats'):
-            stats: Optional[Dict[str, Any]] = self.provider.get_accumulated_stats()
+            stats: dict[str, Any] | None = self.provider.get_accumulated_stats()
             return stats
         return None
     

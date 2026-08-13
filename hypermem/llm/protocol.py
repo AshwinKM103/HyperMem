@@ -6,7 +6,7 @@ This module defines the abstract interface that all LLM providers must implement
 
 from __future__ import annotations
 
-from typing import Any, Dict, Optional, Protocol
+from typing import Any, Protocol
 
 
 class LLMProvider(Protocol):
@@ -20,9 +20,9 @@ class LLMProvider(Protocol):
     async def generate(
         self,
         prompt: str,
-        temperature: Optional[float] = None,
-        extra_body: Optional[Dict[str, Any]] = None,
-        response_format: Optional[Dict[str, Any]] = None,
+        temperature: float | None = None,
+        extra_body: dict[str, Any] | None = None,
+        response_format: dict[str, Any] | None = None,
     ) -> str:
         """
         Generate a response for the given prompt.

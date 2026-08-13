@@ -39,7 +39,7 @@ class ExperimentConfig:
         os.environ.get("HYPERMEM_FUSE_HYPEREDGE_WEIGHTS", "false").lower() == "true"
     )
 
-    embedding_config: Dict[str, Any] = {
+    embedding_config: dict[str, Any] = {
         "model_name": "Qwen3-Embedding-4B",
         "base_url": os.environ.get("EMBEDDING_BASE_URL", "http://localhost:11810/v1"),
     }
@@ -50,13 +50,13 @@ class ExperimentConfig:
     rerank_type: str = "fix"
     hypergraph_retrieval_output_type: str = "011"
 
-    retrieval_config: Dict[str, Any] = {
+    retrieval_config: dict[str, Any] = {
         "initial_candidates": int(os.environ.get("HYPERMEM_INITIAL_CANDIDATES", "100")),
         "topic_top_k": int(os.environ.get("HYPERMEM_TOPIC_TOP_K", "10")),
         "episode_top_k": int(os.environ.get("HYPERMEM_EPISODE_TOP_K", "10")),
         "fact_top_k": int(os.environ.get("HYPERMEM_FACT_TOP_K", "30")),
     }
-    adaptive_retrieval_config: Dict[str, Any] = {
+    adaptive_retrieval_config: dict[str, Any] = {
         "factual": {
             "initial_candidates": 180,
             "topic_top_k": 8,
@@ -92,7 +92,7 @@ class ExperimentConfig:
     temporal_enhancement: bool = True
 
     use_reranker: bool = os.environ.get("HYPERMEM_USE_RERANKER", "true").lower() == "true"
-    reranker_config: Dict[str, Any] = {
+    reranker_config: dict[str, Any] = {
         "model_name": "Qwen3-Reranker-4B",
         "base_url": os.environ.get("RERANKER_BASE_URL", "http://localhost:12810"),
     }
@@ -102,7 +102,7 @@ class ExperimentConfig:
     answer_type: str = "cot"
     llm_service: str = "openai"
 
-    llm_config: Dict[str, Any] = {
+    llm_config: dict[str, Any] = {
         "openai": {
             "llm_provider": "openai",
             "model": "gpt-4.1-mini-2025-04-14",
@@ -129,7 +129,7 @@ class ExperimentConfig:
         },
     }
 
-    judge_llm_config: Dict[str, Any] = {
+    judge_llm_config: dict[str, Any] = {
         "model": "gpt-4o-mini",
         "base_url": "https://openrouter.ai/api/v1",
         "api_key": os.environ.get("OPENROUTER_API_KEY", ""),

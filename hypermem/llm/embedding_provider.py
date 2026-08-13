@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import time
-from typing import List, Optional
 
 import numpy as np
 import requests
@@ -60,12 +59,12 @@ class EmbeddingProvider:
 
         return similarity_scores
         
-    def embed(self, texts: List[str]) -> List[List[float]]:
+    def embed(self, texts: list[str]) -> list[list[float]]:
         if 'Qwen3' not in self.model_name:
             raise ValueError(f"Model {self.model_name} is not supported, only Qwen3-Embedding series models is supported")
 
         # Manual retry logic (handles connection interruption and other exceptions)
-        last_exception: Optional[Exception] = None
+        last_exception: Exception | None = None
         for attempt in range(self.max_retries):
             try:
                 response = self.session.post(

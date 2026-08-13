@@ -12,7 +12,7 @@ import datetime
 import logging
 from dataclasses import dataclass
 from enum import Enum
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 from hypermem.utils.datetime_utils import to_iso_format
 
@@ -76,16 +76,16 @@ class Episode:
         >>> ep_dict = ep.to_dict()  # For JSON serialization
     """
     event_id: str
-    user_id_list: List[str]
-    original_data: List[Dict[str, Any]]
+    user_id_list: list[str]
+    original_data: list[dict[str, Any]]
     timestamp: datetime.datetime
     summary: str
 
-    participants: Optional[List[str]] = None
-    type: Optional[RawDataType] = None
-    keywords: Optional[List[str]] = None
-    subject: Optional[str] = None
-    episode_description: Optional[str] = None
+    participants: list[str] | None = None
+    type: RawDataType | None = None
+    keywords: list[str] | None = None
+    subject: str | None = None
+    episode_description: str | None = None
 
     def __post_init__(self) -> None:
         if not self.event_id:
@@ -98,7 +98,7 @@ class Episode:
     def __repr__(self) -> str:
         return f"Episode(event_id={self.event_id}, original_data={self.original_data}, timestamp={self.timestamp}, summary={self.summary})"
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         return {
             "event_id": self.event_id,
             "user_id_list": self.user_id_list,
@@ -164,15 +164,15 @@ class Fact:
     """
     fact_id: str
     content: str
-    episode_ids: List[str]
+    episode_ids: list[str]
     topic_id: str
 
     confidence: float = 0.8
-    temporal: Optional[str] = None
-    spatial: Optional[str] = None
-    keywords: Optional[List[str]] = None
-    query_patterns: Optional[List[str]] = None
-    timestamp: Optional[datetime.datetime] = None
+    temporal: str | None = None
+    spatial: str | None = None
+    keywords: list[str] | None = None
+    query_patterns: list[str] | None = None
+    timestamp: datetime.datetime | None = None
 
     def __post_init__(self) -> None:
         if self.keywords is None:
@@ -184,7 +184,7 @@ class Fact:
         content_preview = self.content[:50] + "..." if len(self.content) > 50 else self.content
         return f"Fact(id={self.fact_id}, content='{content_preview}')"
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         return {
             "fact_id": self.fact_id,
             "content": self.content,
@@ -266,12 +266,12 @@ class Topic:
     topic_id: str
     title: str
     summary: str
-    episode_ids: List[str]
+    episode_ids: list[str]
     timestamp: datetime.datetime
-    user_id_list: List[str]
+    user_id_list: list[str]
 
-    participants: Optional[List[str]] = None
-    keywords: Optional[List[str]] = None
+    participants: list[str] | None = None
+    keywords: list[str] | None = None
 
     def __post_init__(self) -> None:
         if not self.topic_id:
@@ -286,7 +286,7 @@ class Topic:
     def __repr__(self) -> str:
         return f"Topic(topic_id={self.topic_id}, title={self.title}, episode_count={len(self.episode_ids)})"
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         return {
             "topic_id": self.topic_id,
             "title": self.title,

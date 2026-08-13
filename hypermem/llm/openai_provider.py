@@ -11,7 +11,7 @@ import json
 import os
 import random
 import time
-from typing import Any, Dict, Optional
+from typing import Any
 
 import aiohttp
 
@@ -31,10 +31,10 @@ class OpenAIProvider(LLMProvider):
     def __init__(
         self,
         model: str = "gpt-4.1-mini",
-        api_key: Optional[str] = None,
-        base_url: Optional[str] = None,
+        api_key: str | None = None,
+        base_url: str | None = None,
         temperature: float = 0.3,
-        max_tokens: Optional[int] = 100 * 1024,
+        max_tokens: int | None = 100 * 1024,
         enable_stats: bool = False,  # Optional statistics feature, disabled by default
         **kwargs: Any,
     ) -> None:
@@ -60,8 +60,8 @@ class OpenAIProvider(LLMProvider):
         self.base_url = base_url or "https://openrouter.ai/api/v1"
         
         # Optional statistics feature (disabled by default, does not affect existing usage)
-        self.current_call_stats: Optional[Dict[str, Any]] = None
-        self.accumulated_stats: Dict[str, Any] = {
+        self.current_call_stats: dict[str, Any] | None = None
+        self.accumulated_stats: dict[str, Any] = {
             'prompt_tokens': 0,
             'completion_tokens': 0,
             'total_tokens': 0,
@@ -72,11 +72,11 @@ class OpenAIProvider(LLMProvider):
     async def generate(
         self,
         prompt: str,
-        temperature: Optional[float] = None,
-        extra_body: Optional[Dict[str, Any]] = None,
-        response_format: Optional[Dict[str, Any]] = None,
+        temperature: float | None = None,
+        extra_body: dict[str, Any] | None = None,
+        response_format: dict[str, Any] | None = None,
         *,
-        max_tokens: Optional[int] = None,
+        max_tokens: int | None = None,
     ) -> str:
         """
         Generate a response for the given prompt.
@@ -100,7 +100,7 @@ class OpenAIProvider(LLMProvider):
         start_time = time.perf_counter()
         # Prepare request data
         provider_env = os.getenv("LLM_OPENROUTER_PROVIDER", "default")
-        openrouter_provider: Optional[Dict[str, Any]]
+        openrouter_provider: dict[str, Any] | None
         if provider_env != "default":
             provider_list = [p.strip() for p in provider_env.split(',')]
             openrouter_provider = {
@@ -110,7 +110,7 @@ class OpenAIProvider(LLMProvider):
         else:
             openrouter_provider = None
         # Prepare request data
-        data: Dict[str, Any] = {
+        data: dict[str, Any] = {
             "model": self.model,
             "messages": [{"role": "user", "content": prompt}],
             "temperature": temperature if temperature is not None else self.temperature,
@@ -153,7 +153,7 @@ class OpenAIProvider(LLMProvider):
                             logger.error(f"   [ERROR] Error message: {error_msg}")
                             # Debug: 429 Too Many Requests
                             if response.status == 429:
-                                logger.warning(f"429 Too Many Requests, waiting for 10 seconds")
+                                logger.warning("429 Too Many Requests, waiting for 10 seconds")
                                 await asyncio.sleep(random.randint(5, 20))
                             
                             raise LLMError(f"HTTP Error {response.status}: {error_msg}")
@@ -248,13 +248,13 @@ class OpenAIProvider(LLMProvider):
             logger.error(f"[ERROR] [OpenAI-{self.model}] API connection test failed: {e}")
             return False
 
-    def get_current_call_stats(self) -> Optional[Dict[str, Any]]:
+    def get_current_call_stats(self) -> dict[str, Any] | None:
         """Get statistics for the current call"""
         if self.enable_stats:
             return self.current_call_stats
         return None
 
-    def get_accumulated_stats(self) -> Optional[Dict[str, Any]]:
+    def get_accumulated_stats(self) -> dict[str, Any] | None:
         """Get accumulated statistics"""
         if self.enable_stats:
             return self.accumulated_stats.copy()

@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import math
 import time
-from typing import List, Optional
 
 import requests
 from requests.adapters import HTTPAdapter
@@ -42,8 +41,8 @@ class RerankerProvider:
         self.session.mount("https://", adapter)
 
     def rerank(
-        self, queries: List[str], docs: List[str], instruction: Optional[str] = None
-    ) -> List[float]:
+        self, queries: list[str], docs: list[str], instruction: str | None = None
+    ) -> list[float]:
         """Rerank documents against queries using Qwen3-Reranker via completions API + logprobs.
 
         Aligned with official vLLM usage from HuggingFace model card.
@@ -65,7 +64,7 @@ class RerankerProvider:
         # Use completions API with logprobs (official: logprobs=20)
         completions_url = self.base_url.rstrip('/') + '/v1/completions'
 
-        last_exception: Optional[Exception] = None
+        last_exception: Exception | None = None
         for attempt in range(self.max_retries):
             try:
                 response = self.session.post(

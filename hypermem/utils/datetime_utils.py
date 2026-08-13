@@ -8,7 +8,7 @@ from __future__ import annotations
 import datetime
 import logging
 import os
-from typing import Any, Optional
+from typing import Any
 from zoneinfo import ZoneInfo
 
 logger = logging.getLogger(__name__)
@@ -33,7 +33,7 @@ def get_now_with_timezone() -> datetime.datetime:
     return datetime.datetime.now(tz=timezone)
 
 
-def to_timezone(dt: datetime.datetime, tz: Optional[ZoneInfo] = None) -> datetime.datetime:
+def to_timezone(dt: datetime.datetime, tz: ZoneInfo | None = None) -> datetime.datetime:
     """
     Convert a datetime object to a specified timezone
     """
@@ -42,7 +42,7 @@ def to_timezone(dt: datetime.datetime, tz: Optional[ZoneInfo] = None) -> datetim
     return dt.astimezone(tz)
 
 
-def to_iso_format(dt: Optional[datetime.datetime]) -> Optional[str]:
+def to_iso_format(dt: datetime.datetime | None) -> str | None:
     """
     Convert a datetime object to an ISO format string (with timezone)
     return 2025-09-16T20:20:06.517301+08:00
@@ -148,7 +148,7 @@ def to_timestamp_ms_universal(time_value: Any) -> int:
 
 
 def from_iso_format(
-    create_time: Any, target_timezone: Optional[ZoneInfo] = None
+    create_time: Any, target_timezone: ZoneInfo | None = None
 ) -> datetime.datetime:
     """
     Convert a time value to a timezone-aware datetime object
