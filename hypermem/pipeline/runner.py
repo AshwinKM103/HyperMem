@@ -27,6 +27,16 @@ from hypermem.pipeline.metrics_tracker import MetricPhase, MetricsTracker, Stage
 
 logger = logging.getLogger(__name__)
 
+
+class PipelineStageError(Exception):
+    """Raised when a pipeline stage fails, so callers can trigger rollback.
+
+    `PipelineRunner.run()` records the failed stage's checkpoint and halts, but does not
+    itself perform rollback — callers (e.g. hypermem/main/train.py) catch this exception
+    specifically and call `PipelineRunner.rollback_last_stage()` in response.
+    """
+
+
 _PIPELINE_DIR = Path(__file__).resolve().parent  # hypermem/pipeline/
 _HYPERMEM_PKG_DIR = _PIPELINE_DIR.parent  # hypermem/
 _STAGE_MAIN_DIR = _HYPERMEM_PKG_DIR / "main"
@@ -196,7 +206,9 @@ class PipelineRunner:
                 logger.error(
                     "Stage %d (%s) failed; halting pipeline.", stage_num, result.stage_name
                 )
-                break
+                raise PipelineStageError(
+                    f"Stage {stage_num} failed: {result.error}"
+                )
         return results
 
     def _run_stage(self, stage_num: int) -> StageResult:

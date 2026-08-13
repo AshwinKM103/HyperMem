@@ -24,7 +24,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 
 from hypermem.pipeline.experiment_context import experiment_run
 from hypermem.pipeline.logging_utils import configure_logging
-from hypermem.pipeline.runner import PipelineRunner
+from hypermem.pipeline.runner import PipelineRunner, PipelineStageError
 
 logger = logging.getLogger(__name__)
 
@@ -51,10 +51,13 @@ def main(cfg: DictConfig) -> None:
                     result.success,
                     result.metrics,
                 )
-    except Exception:
-        logger.exception("Pipeline run failed")
+    except PipelineStageError:
+        logger.exception("Pipeline stage failed; rolling back")
         if runner is not None:
             runner.rollback_last_stage()
+        raise
+    except Exception:
+        logger.exception("Pipeline run failed")
         raise
 
 
