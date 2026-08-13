@@ -17,11 +17,13 @@ Methods:
   Returns: (FactExtractResult, FactHyperedgeExtractResult)
 """
 
+from __future__ import annotations
+
 import json
 import uuid
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 
 # Approach 3.1: Use json_repair library for JSON repair
 try:
@@ -47,14 +49,14 @@ logger = get_logger(__name__)
 class FactExtractResult:
     """Fact extraction result"""
     topic_id: str
-    facts: List[Fact]
+    facts: list[Fact]
     reasoning: str = ""
     
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         """Compute statistics"""
         self.fact_count = len(self.facts)
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         """Convert to dictionary format"""
         return {
             "topic_id": self.topic_id,
@@ -63,7 +65,7 @@ class FactExtractResult:
             "reasoning": self.reasoning
         }
     
-    def get_facts_as_text(self) -> List[str]:
+    def get_facts_as_text(self) -> list[str]:
         """Get text representations of all facts"""
         return [fact.to_text() for fact in self.facts]
 
@@ -71,8 +73,8 @@ class FactExtractResult:
 @dataclass
 class RoleAssignmentResult:
     """Role assignment result"""
-    fact_roles: Dict[str, FactRole]  # fact_id -> role
-    fact_weights: Dict[str, float]     # fact_id -> weight
+    fact_roles: dict[str, FactRole]  # fact_id -> role
+    fact_weights: dict[str, float]     # fact_id -> weight
     extraction_confidence: float
     reasoning: str
 
@@ -82,17 +84,17 @@ class FactHyperedgeExtractResult:
     """Fact hyperedge extraction result"""
     topic_id: str
     episode_id: str
-    fact_hyperedge: Optional[FactHyperedge]
+    fact_hyperedge: FactHyperedge | None
     
-    role_assignment_result: Optional[RoleAssignmentResult] = None
+    role_assignment_result: RoleAssignmentResult | None = None
     fact_count: int = 0
     
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         """Compute statistics"""
         if self.fact_hyperedge:
             self.fact_count = len(self.fact_hyperedge.relation)
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         """Convert to dictionary format"""
         return {
             "topic_id": self.topic_id,
@@ -117,12 +119,12 @@ class FactExtractor:
       Returns: (FactExtractResult, List[FactHyperedgeExtractResult])
     """
     
-    def __init__(self, llm_provider=LLMProvider, **llm_kwargs):
+    def __init__(self, llm_provider: LLMProvider = LLMProvider, **llm_kwargs: Any) -> None:  # type: ignore[assignment]
         """Initialize the fact extractor"""
         self.llm_provider = llm_provider
         self.llm_kwargs = llm_kwargs
     
-    def _format_topic_context(self, topic: Topic) -> Tuple[str, str, str]:
+    def _format_topic_context(self, topic: Topic) -> tuple[str, str, str]:
         """
         Format topic context
 
@@ -134,7 +136,7 @@ class FactExtractor:
         """
         return topic.topic_id, topic.title, topic.summary
     
-    def _format_episodes_content(self, episodes: List[Episode]) -> str:
+    def _format_episodes_content(self, episodes: list[Episode]) -> str:
         """
         Format episode list content
 
@@ -183,7 +185,7 @@ class FactExtractor:
 
         return "\n".join(lines)
     
-    def _format_facts(self, facts: List[Fact]) -> str:
+    def _format_facts(self, facts: list[Fact]) -> str:
         """
         Format fact list as text
 
@@ -211,7 +213,7 @@ class FactExtractor:
             lines.append("")
         return "\n".join(lines)
     
-    def _get_reference_time(self, episodes: List[Episode]) -> str:
+    def _get_reference_time(self, episodes: list[Episode]) -> str:
         """
         Get reference time (use the latest episode timestamp)
 
@@ -240,9 +242,9 @@ class FactExtractor:
     
     def _validate_fact_extraction(
         self,
-        data: Dict[str, Any],
-        valid_episode_ids: set
-    ) -> Tuple[bool, List[str]]:
+        data: dict[str, Any],
+        valid_episode_ids: set[str]
+    ) -> tuple[bool, list[str]]:
         """
         Validate the correctness of fact extraction results
 
@@ -316,7 +318,7 @@ class FactExtractor:
     async def _extract_facts_stage(
         self,
         topic: Topic,
-        episodes: List[Episode]
+        episodes: list[Episode]
     ) -> FactExtractResult:
         """
         Stage 1: Fact extraction (with retry mechanism)
@@ -458,9 +460,9 @@ class FactExtractor:
 
     def _validate_fact_role_assignment(
         self,
-        data: Dict[str, Any],
-        facts: List[Fact]
-    ) -> Tuple[bool, List[str]]:
+        data: dict[str, Any],
+        facts: list[Fact]
+    ) -> tuple[bool, list[str]]:
         """
         Validate the correctness of role assignment results
 
@@ -538,7 +540,7 @@ class FactExtractor:
     async def _assign_fact_roles_stage(
         self,
         topic: Topic,
-        facts: List[Fact]
+        facts: list[Fact]
     ) -> RoleAssignmentResult:
         """
         Stage 2: Role assignment (with retry mechanism)
@@ -669,9 +671,9 @@ class FactExtractor:
     def _build_fact_hyperedges(
         self,
         topic: Topic,
-        facts: List[Fact],
+        facts: list[Fact],
         role_result: RoleAssignmentResult
-    ) -> List[FactHyperedgeExtractResult]:
+    ) -> list[FactHyperedgeExtractResult]:
         """
         Build fact hyperedges (one hyperedge per episode)
 
@@ -735,8 +737,8 @@ class FactExtractor:
     async def extract_facts(
         self,
         topic: Topic,
-        episodes: List[Episode]
-    ) -> Tuple[Optional[FactExtractResult], List[FactHyperedgeExtractResult]]:
+        episodes: list[Episode]
+    ) -> tuple[FactExtractResult | None, list[FactHyperedgeExtractResult]]:
         """
         Two-stage fact extraction pipeline
 

@@ -5,12 +5,14 @@ Provides the base class and data structures for detecting episode boundaries
 in various types of content (conversations, emails, notes, etc.).
 """
 
+from __future__ import annotations
+
 import json
 import re
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 from hypermem.llm.llm_provider import LLMProvider
 from hypermem.types import Episode, RawDataType
@@ -23,8 +25,8 @@ class RawData:
     """Raw data structure for storing original content."""
     content: dict[str, Any]
     data_id: str
-    data_type: Optional[str] = None
-    metadata: Optional[Dict[str, Any]] = None
+    data_type: str | None = None
+    metadata: dict[str, Any] | None = None
 
     def _serialize_value(self, value: Any) -> Any:
         if isinstance(value, datetime):
@@ -112,7 +114,7 @@ class RawData:
             raise ValueError(f"Cannot serialize RawData to JSON: {e}") from e
 
     @classmethod
-    def from_json_str(cls, json_str: str) -> 'RawData':
+    def from_json_str(cls, json_str: str) -> RawData:
         try:
             data = json.loads(json_str)
         except json.JSONDecodeError as e:
@@ -135,10 +137,10 @@ class RawData:
 
 @dataclass
 class EpisodeExtractRequest:
-    history_raw_data_list: List[RawData]
-    new_raw_data_list: List[RawData]
-    user_id_list: List[str]
-    smart_mask_flag: Optional[bool] = False
+    history_raw_data_list: list[RawData]
+    new_raw_data_list: list[RawData]
+    user_id_list: list[str]
+    smart_mask_flag: bool | None = False
 
 
 @dataclass
@@ -148,11 +150,19 @@ class StatusResult:
 
 
 class EpisodeExtractor(ABC):
-    def __init__(self, raw_data_type: RawDataType, llm_provider=LLMProvider, **llm_kwargs):
+    def __init__(
+        self,
+        raw_data_type: RawDataType,
+        # Defaults to the LLMProvider *class* as a sentinel; every concrete caller
+        # passes a real instance (see ConvEpisodeExtractor call sites), so this
+        # default is never actually invoked as a provider at runtime.
+        llm_provider: LLMProvider = LLMProvider,  # type: ignore[assignment]
+        **llm_kwargs: Any,
+    ) -> None:
         self.raw_data_type = raw_data_type
         self.llm_kwargs = llm_kwargs
         self._llm_provider = llm_provider
 
     @abstractmethod
-    async def extract_episode(self, request: EpisodeExtractRequest) -> tuple[Optional[Episode], Optional[StatusResult]]:
+    async def extract_episode(self, request: EpisodeExtractRequest) -> tuple[Episode | None, StatusResult | None]:
         pass

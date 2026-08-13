@@ -5,13 +5,15 @@ Detects episode boundaries in conversation data and extracts
 structured Episode objects with episodic memory generation.
 """
 
+from __future__ import annotations
+
 import asyncio
 import json
 import time
 import uuid
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 try:
     import json_repair
@@ -44,7 +46,7 @@ class BoundaryDetectionResult:
     should_wait: bool
     reasoning: str
     confidence: float
-    topic_summary: Optional[str] = None
+    topic_summary: str | None = None
 
 
 @dataclass
@@ -53,13 +55,17 @@ class ConvEpisodeExtractRequest(EpisodeExtractRequest):
 
 
 class ConvEpisodeExtractor(EpisodeExtractor):
-    def __init__(self, llm_provider=LLMProvider, **llm_kwargs):
+    def __init__(
+        self,
+        llm_provider: LLMProvider = LLMProvider,  # type: ignore[assignment]
+        **llm_kwargs: Any,
+    ) -> None:
         super().__init__(RawDataType.CONVERSATION, llm_provider, **llm_kwargs)
         self.llm_provider = llm_provider
 
     # ==================== Participant Extraction ====================
 
-    def _extract_participant_ids(self, chat_raw_data_list: List[Dict[str, Any]]) -> List[str]:
+    def _extract_participant_ids(self, chat_raw_data_list: list[dict[str, Any]]) -> list[str]:
         """Extract all participant IDs from chat data."""
         participant_ids = set()
 
@@ -81,7 +87,9 @@ class ConvEpisodeExtractor(EpisodeExtractor):
 
     # ==================== Conversation Formatting ====================
 
-    def _format_conversation_dicts(self, messages: list[dict[str, str]], include_timestamps: bool = False) -> str:
+    def _format_conversation_dicts(
+        self, messages: list[dict[str, Any]], include_timestamps: bool = False
+    ) -> str:
         """Format conversation from message dictionaries into plain text."""
         lines = []
         for i, msg in enumerate(messages):
@@ -109,7 +117,7 @@ class ConvEpisodeExtractor(EpisodeExtractor):
                 logger.warning(f"Message {i} has no content: {msg}")
         return "\n".join(lines)
 
-    def _format_conversation_json_text(self, data_list: List[Dict[str, Any]]) -> str:
+    def _format_conversation_json_text(self, data_list: list[dict[str, Any]]) -> str:
         """
         Format conversation messages as JSON text for episode generation prompt.
         Matches the old project's get_conversation_json_text format.
@@ -139,7 +147,7 @@ class ConvEpisodeExtractor(EpisodeExtractor):
 
     # ==================== Timestamp Utilities ====================
 
-    def _parse_timestamp(self, timestamp) -> datetime:
+    def _parse_timestamp(self, timestamp: Any) -> datetime:
         """Parse various timestamp formats to datetime."""
         if isinstance(timestamp, datetime):
             return timestamp
@@ -167,7 +175,9 @@ class ConvEpisodeExtractor(EpisodeExtractor):
 
     # ==================== Time Gap Calculation ====================
 
-    def _calculate_time_gap(self, conversation_history: list[dict[str, str]], new_messages: list[dict[str, str]]):
+    def _calculate_time_gap(
+        self, conversation_history: list[dict[str, Any]], new_messages: list[dict[str, Any]]
+    ) -> str:
         if not conversation_history or not new_messages:
             return "No time gap information available"
 
@@ -220,7 +230,9 @@ class ConvEpisodeExtractor(EpisodeExtractor):
 
     # ==================== Boundary Detection ====================
 
-    async def _detect_boundary(self, conversation_history: list[dict[str, str]], new_messages: list[dict[str, str]]) -> BoundaryDetectionResult:
+    async def _detect_boundary(
+        self, conversation_history: list[dict[str, Any]], new_messages: list[dict[str, Any]]
+    ) -> BoundaryDetectionResult:
         if not conversation_history:
             return BoundaryDetectionResult(
                 should_end=False,
@@ -268,7 +280,7 @@ class ConvEpisodeExtractor(EpisodeExtractor):
 
     # ==================== Episode Memory Generation ====================
 
-    async def _generate_episode_memory(self, episode: Episode, message_dict_list: List[Dict[str, Any]]) -> Episode:
+    async def _generate_episode_memory(self, episode: Episode, message_dict_list: list[dict[str, Any]]) -> Episode:
         """
         Generate episodic memory (subject + episode_description) for an Episode.
         Uses EPISODE_GENERATION_PROMPT to call LLM, then updates the episode in place.
@@ -316,7 +328,9 @@ class ConvEpisodeExtractor(EpisodeExtractor):
 
     # ==================== Main Extraction ====================
 
-    async def extract_episode(self, request: ConvEpisodeExtractRequest) -> tuple[Optional[Episode], Optional[StatusResult]]:
+    async def extract_episode(
+        self, request: EpisodeExtractRequest
+    ) -> tuple[Episode | None, StatusResult | None]:
         history_message_dict_list = []
         for raw_data in request.history_raw_data_list:
             processed_data = self._data_process(raw_data)
@@ -354,17 +368,19 @@ class ConvEpisodeExtractor(EpisodeExtractor):
         status_control_result = StatusResult(should_wait=should_wait)
 
         if should_end:
-            timestamp = history_message_dict_list[-1].get("timestamp")
-            if isinstance(timestamp, str):
-                timestamp = int(datetime.fromisoformat(timestamp.replace("Z", "+00:00")).timestamp())
+            # Episode.timestamp requires a datetime; normalize whatever shape the raw
+            # data carried (str/int/float/datetime) via the existing parser helper.
+            episode_timestamp = self._parse_timestamp(
+                history_message_dict_list[-1].get("timestamp")
+            )
 
             participants = self._extract_participant_ids(history_message_dict_list)
             episode = Episode(
                 event_id=str(uuid.uuid4()),
                 user_id_list=request.user_id_list,
                 original_data=history_message_dict_list,
-                timestamp=timestamp,
-                summary=boundary_detection_result.topic_summary,
+                timestamp=episode_timestamp,
+                summary=boundary_detection_result.topic_summary or "",
                 participants=participants,
                 type=self.raw_data_type,
             )
@@ -394,7 +410,7 @@ class ConvEpisodeExtractor(EpisodeExtractor):
 
     # ==================== Data Processing ====================
 
-    def _data_process(self, raw_data: RawData) -> Dict[str, Any]:
+    def _data_process(self, raw_data: RawData) -> dict[str, Any] | None:
         """Process raw data, including message type filtering and preprocessing."""
         content = raw_data.content.copy() if isinstance(raw_data.content, dict) else raw_data.content
 

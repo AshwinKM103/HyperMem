@@ -137,7 +137,7 @@ class EpisodeHyperedgeExtractResult:
     # Statistics
     episode_count: int = 0
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         """Compute statistics"""
         # Episode count is calculated from the number of connections in the hyperedge
         if self.episode_hyperedge:
@@ -163,10 +163,12 @@ class TopicExtractor:
 
     def __init__(
         self,
-        llm_provider=LLMProvider,
+        # Defaults to the LLMProvider *class* as a sentinel; every concrete caller
+        # passes a real instance, so this default is never used as a provider.
+        llm_provider: LLMProvider = LLMProvider,  # type: ignore[assignment]
         topic_match_batch_size: int = 10,  # Max topics per LLM matching call
         topic_match_confidence_threshold: float = 0.6,
-    ):
+    ) -> None:
         """
         Initialize the topic extractor (LLM-based matching)
 
@@ -182,7 +184,7 @@ class TopicExtractor:
         self.topic_match_batch_size = topic_match_batch_size
         self.topic_match_confidence_threshold = topic_match_confidence_threshold
 
-    def _format_episode_display(self, episode: Episode, simple_id: str = None) -> str:
+    def _format_episode_display(self, episode: Episode, simple_id: str | None = None) -> str:
         """Format a single episode (for LLM display). If simple_id provided, use it instead of UUID."""
         lines = []
         lines.append(f"Episode ID: {simple_id if simple_id else episode.event_id}")

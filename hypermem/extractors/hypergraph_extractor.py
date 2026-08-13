@@ -24,7 +24,9 @@ Example:
     )
 """
 
-from typing import Any, Dict, List, Optional
+from __future__ import annotations
+
+from typing import Any
 
 from hypermem.extractors.fact_extractor import (
     FactExtractResult,
@@ -49,17 +51,16 @@ class HypergraphExtractor:
     from the results of various extractors
     """
 
-    def __init__(self):
+    def __init__(self) -> None:
         """Initialize the hypergraph builder"""
-        pass
     
     def build_hypergraph(
         self,
-        episodes: List[Episode],
-        fact_results: List[FactExtractResult],
-        fact_hyperedge_results: List[FactHyperedgeExtractResult],
-        topic_extract_result: Optional[TopicExtractResult],
-        episode_hyperedge_results: List[EpisodeHyperedgeExtractResult]
+        episodes: list[Episode],
+        fact_results: list[FactExtractResult],
+        fact_hyperedge_results: list[FactHyperedgeExtractResult],
+        topic_extract_result: TopicExtractResult | None,
+        episode_hyperedge_results: list[EpisodeHyperedgeExtractResult]
     ) -> Hypergraph:
         """
         Build the complete three-layer hypergraph (L1-L2-L3) in one pass
@@ -100,10 +101,10 @@ class HypergraphExtractor:
         
         # Build episode hyperedge mapping
         episode_hyperedge_map = {}  # topic_id -> EpisodeHyperedge
-        for result in episode_hyperedge_results:
-            if result.episode_hyperedge:
-                topic_id_val = result.topic_id
-                episode_hyperedge_map[topic_id_val] = result.episode_hyperedge
+        for episode_hyperedge_result in episode_hyperedge_results:
+            if episode_hyperedge_result.episode_hyperedge:
+                topic_id_val = episode_hyperedge_result.topic_id
+                episode_hyperedge_map[topic_id_val] = episode_hyperedge_result.episode_hyperedge
         
         # Add topic nodes and episode hyperedges
         for topic in topics:
@@ -139,11 +140,11 @@ class HypergraphExtractor:
         
         # ==================== Step 3: Build L1 Layer - Fact Nodes ====================
         # Build fact hyperedge mapping (the same episode may have multiple hyperedges that need merging)
-        fact_hyperedge_map = {}  # episode_id -> FactHyperedge (after merging)
-        for result in fact_hyperedge_results:
-            if result.fact_hyperedge:
-                episode_id = result.episode_id
-                new_he = result.fact_hyperedge
+        fact_hyperedge_map: dict[str, Any] = {}  # episode_id -> FactHyperedge (after merging)
+        for fact_hyperedge_result in fact_hyperedge_results:
+            if fact_hyperedge_result.fact_hyperedge:
+                episode_id = fact_hyperedge_result.episode_id
+                new_he = fact_hyperedge_result.fact_hyperedge
 
                 if episode_id in fact_hyperedge_map:
                     # Merge relation and weights from multiple hyperedges
@@ -158,8 +159,8 @@ class HypergraphExtractor:
         
         # Collect all facts
         all_facts = []
-        for result in fact_results:
-            all_facts.extend(result.facts)
+        for fact_result in fact_results:
+            all_facts.extend(fact_result.facts)
 
         # Add fact nodes
         for fact in all_facts:
@@ -209,7 +210,7 @@ class HypergraphExtractor:
         
         return hypergraph
     
-    def get_hypergraph_summary(self, hypergraph: Hypergraph) -> Dict[str, Any]:
+    def get_hypergraph_summary(self, hypergraph: Hypergraph) -> dict[str, Any]:
         """
         Get summary information of the hypergraph
 
@@ -250,7 +251,7 @@ class HypergraphExtractor:
         
         return summary
     
-    def print_hypergraph_structure(self, hypergraph: Hypergraph):
+    def print_hypergraph_structure(self, hypergraph: Hypergraph) -> None:
         """
         Print summary of the hypergraph structure (for debugging)
 
@@ -263,16 +264,16 @@ class HypergraphExtractor:
         
         summary = self.get_hypergraph_summary(hypergraph)
         
-        logger.info(f"Node Statistics:")
+        logger.info("Node Statistics:")
         logger.info(f"  L1 Layer (Facts): {summary['stats']['facts']} nodes")
         logger.info(f"  L2 Layer (Episodes): {summary['stats']['episodes']} nodes")
         logger.info(f"  L3 Layer (Topics): {summary['stats']['topics']} nodes")
 
-        logger.info(f"\nHyperedge Statistics:")
+        logger.info("\nHyperedge Statistics:")
         logger.info(f"  L1 Layer (Fact Hyperedges): {summary['stats']['fact_hyperedges']}")
         logger.info(f"  L2 Layer (Episode Hyperedges): {summary['stats']['episode_hyperedges']}")
 
-        logger.info(f"\nAverage Degrees:")
+        logger.info("\nAverage Degrees:")
         logger.info(f"  Fact node average degree: {summary['avg_fact_degree']:.2f}")
         logger.info(f"  Episode node average degree: {summary['avg_episode_degree']:.2f}")
         logger.info(f"  Fact hyperedge average degree: {summary['avg_fact_hyperedge_degree']:.2f}")
