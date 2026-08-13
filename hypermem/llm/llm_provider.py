@@ -31,7 +31,7 @@ class LLMProvider:
     def get_accumulated_stats(self) -> Optional[Dict[str, Any]]:
         """Get accumulated statistics"""
         if hasattr(self.provider, 'get_accumulated_stats'):
-            stats: Dict[str, Any] = self.provider.get_accumulated_stats()
+            stats: Optional[Dict[str, Any]] = self.provider.get_accumulated_stats()
             return stats
         return None
     
