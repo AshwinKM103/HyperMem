@@ -11,11 +11,6 @@ from typing import Any
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 
 import pandas as pd
-from hypermem.config import ExperimentConfig
-from hypermem.prompts.answer_prompts import (
-    ANSWER_PROMPT_NEMORI,
-    ANSWER_PROMPT_NEMORI_COT,
-)
 from openai import AsyncOpenAI
 from rich.console import Console
 from rich.progress import (
@@ -26,6 +21,12 @@ from rich.progress import (
     TextColumn,
     TimeElapsedColumn,
     TimeRemainingColumn,
+)
+
+from hypermem.config import ExperimentConfig
+from hypermem.prompts.answer_prompts import (
+    ANSWER_PROMPT_NEMORI,
+    ANSWER_PROMPT_NEMORI_COT,
 )
 
 console = Console()
