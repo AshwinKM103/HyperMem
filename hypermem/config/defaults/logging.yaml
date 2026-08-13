@@ -1,0 +1,10 @@
+# @package _global_
+# Logging and experiment-tracking defaults. wandb stays disabled by default so
+# local-only usage never imports the wandb package (see experiment_tracker.py).
+logging:
+  level: INFO
+  json_format: false
+  log_dir: logs
+  wandb_enabled: false
+  wandb_project: hypermem
+  wandb_entity: null

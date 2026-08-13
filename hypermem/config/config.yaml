@@ -1,0 +1,68 @@
+# HyperMem Phase 1 experiment-runner configuration (Hydra root config).
+#
+# Usage:
+#   python hypermem/main/train.py experiment=ablation1 stage3.rerank_type=ada
+#   python hypermem/main/train.py experiment=baseline --dry-run
+#
+# `stage3` (etc.) values are only forwarded to the HYPERMEM_* environment variables that
+# hypermem/config.py actually reads (see PipelineRunner._build_stage_env); fields config.py
+# hardcodes rather than reading from the environment compose here for bookkeeping/checkpoint
+# metadata but do not change stage-script behavior without a corresponding config.py env hook.
+defaults:
+  - experiment: baseline
+  - _self_
+
+dry_run: false
+
+experiment_name: ${experiment.name}
+
+paths:
+  project_root: ${hydra:runtime.cwd}
+  results_dir: ${paths.project_root}/results
+  data_dir: ${paths.project_root}/data
+
+logging:
+  level: INFO
+  log_dir: ${paths.results_dir}/${experiment_name}/logs
+  log_file: train.log
+
+wandb:
+  enabled: false
+  project: hypermem
+  entity: null
+  mode: online
+
+# Per-stage toggles consumed by PipelineRunner.enabled_stages().
+stages:
+  stage1: true
+  stage2: true
+  stage3: true
+  stage4: true
+  stage5: true
+  stage6: true
+
+stage1: {}
+stage2: {}
+
+stage3:
+  rerank_type: fix
+  bm25_indexing_mode: pooled
+  fuse_hyperedge_weights: false
+  use_reranker: true
+  initial_candidates: 100
+  topic_top_k: 10
+  episode_top_k: 10
+  fact_top_k: 30
+
+stage4: {}
+stage5: {}
+stage6: {}
+
+eval:
+  checkpoint_dir: ${paths.results_dir}/${experiment_name}/.checkpoints
+  test_set_path: ${paths.data_dir}/locomo10.json
+  eval_name: ${experiment_name}_eval
+  eval_stage3: true
+  eval_stage4: true
+  eval_stage5: true
+  eval_stage6: true

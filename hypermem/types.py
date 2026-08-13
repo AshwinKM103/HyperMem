@@ -24,7 +24,55 @@ class RawDataType(Enum):
 
 @dataclass
 class Episode:
-    """Episode representing a conversation segment."""
+    """Episode representing a temporally contiguous conversation segment.
+
+    An episode is a semantically cohesive dialogue turn sequence that describes
+    a single event or topic. Extracted from raw conversations during Stage 1
+    by the episode boundary detector.
+
+    Attributes:
+        event_id: Unique identifier for this episode (e.g. "episode_001").
+            Must be non-empty. Primary key in hypergraph.
+        user_id_list: List of user IDs participating in this episode.
+        original_data: Raw conversation turns (list of dicts with speaker/text/timestamp).
+            Must be non-empty. Preserved for traceability.
+        timestamp: Datetime of episode start/first turn. Used for temporal retrieval
+            and as a pivot for episode grouping into topics.
+        summary: LLM-generated summary of the episode (1-2 sentences). Covers the
+            key event or topic. Must be non-empty. Used in retrieval and context.
+
+        participants: Optional list of participant names/aliases (enriched from
+            user_id_list if available).
+        type: Content type enum (currently only CONVERSATION). May expand to
+            support images, documents, etc.
+        keywords: Optional extracted keywords for the episode (for faceted search).
+        subject: Optional single-line topic subject (e.g., "User's birthday party").
+        episode_description: Optional detailed description beyond summary (for
+            disambiguation or debugging).
+
+    Validation:
+        __post_init__ enforces non-empty event_id, original_data, and summary.
+        These are the minimum required for hypergraph construction.
+
+    Methods:
+        to_dict(): Serialize to Python dict (JSON-compatible).
+        __repr__: Brief string representation for logging.
+
+    Example:
+        >>> import datetime
+        >>> ep = Episode(
+        ...     event_id="ep_001",
+        ...     user_id_list=["user_123", "user_456"],
+        ...     original_data=[
+        ...         {"speaker": "user_123", "text": "Hi, how are you?"},
+        ...         {"speaker": "user_456", "text": "Great, thanks for asking!"}
+        ...     ],
+        ...     timestamp=datetime.datetime.now(),
+        ...     summary="Casual greeting exchange"
+        ... )
+        >>> print(ep)  # Uses __repr__
+        >>> ep_dict = ep.to_dict()  # For JSON serialization
+    """
     event_id: str
     user_id_list: List[str]
     original_data: List[Dict[str, Any]]
@@ -65,10 +113,52 @@ class Episode:
 
 @dataclass
 class Fact:
-    """
-    Fact - Core information unit extracted from topics.
+    """Core information unit extracted from episodes (Level 1 of hypergraph).
 
-    Each fact is semantically complete and can directly answer user queries.
+    A fact is a semantically complete, atomic knowledge statement that can
+    directly answer user queries. Extracted during Stage 2 from episodes.
+    Linked to its parent topic and source episodes via hyperedges.
+
+    Attributes:
+        fact_id: Unique identifier (e.g., "fact_ep001_001"). Primary key.
+        content: The fact statement itself (e.g., "John was born in 1990").
+            Atomic and queryable; typically 1-2 sentences.
+        episode_ids: List of episode IDs from which this fact was extracted.
+            Usually a single episode, but can reference multiple if identical fact
+            appears in multiple episodes.
+        topic_id: ID of the topic that groups this fact's episodes.
+            Used to navigate hypergraph top-down (topic → episodes → facts).
+
+        confidence: Extraction confidence (0.0-1.0). Lower values indicate uncertainty
+            from LLM extraction. Used for ranking in retrieval. Default 0.8.
+        temporal: Optional temporal context (e.g., "2025-01-15", "last week").
+            Parsed and used for temporal-sensitive retrieval.
+        spatial: Optional spatial context (e.g., "New York", "office building").
+            Used for location-based filtering in future work.
+        keywords: Optional extracted keywords for keyword search index. Defaults to
+            empty list if not provided.
+        query_patterns: Optional example query patterns this fact can answer
+            (e.g., ["When was X born?", "X's birth year"]). Used for query-fact
+            similarity in retrieval. Defaults to empty list.
+        timestamp: Optional datetime for temporal indexing. Defaults to None;
+            typically copied from parent episode.
+
+    Methods:
+        to_dict(): Serialize to Python dict (JSON-compatible, timestamps ISO format).
+        to_text(): Format fact with optional temporal/spatial context for LLM input.
+        __repr__: Brief representation with fact_id and content preview.
+
+    Example:
+        >>> fact = Fact(
+        ...     fact_id="fact_ep001_001",
+        ...     content="Alice and Bob met for coffee on Monday",
+        ...     episode_ids=["ep_001"],
+        ...     topic_id="topic_001",
+        ...     temporal="Monday",
+        ...     spatial="cafe",
+        ...     confidence=0.95
+        ... )
+        >>> print(fact.to_text())  # "Alice and Bob met... (Time: Monday; Location: cafe)"
     """
     fact_id: str
     content: str
@@ -119,11 +209,57 @@ class Fact:
 
 @dataclass
 class Topic:
-    """
-    Topic data structure.
+    """Thematic abstraction grouping related episodes (Level 3 of hypergraph).
 
-    A topic is an abstraction of multiple related episodes, representing
-    a recurring pattern, common context, or persistent activity.
+    A topic represents a long-horizon theme or persistent activity that spans
+    multiple episodes. Created during Stage 2 by topic aggregation; episodes
+    under the same topic are linked via weighted hyperedges.
+
+    Attributes:
+        topic_id: Unique identifier (e.g., "topic_001"). Primary key in hypergraph.
+            Must be non-empty.
+        title: Short topic name (e.g., "Project X Development", "Birthday Planning").
+            Must be non-empty. Used in topic retrieval and display.
+        summary: LLM-generated summary of the topic (2-3 sentences). Covers the
+            common theme across episodes. Must be non-empty.
+        episode_ids: List of episode IDs grouped under this topic. Must be non-empty
+            (a topic must contain at least one episode). Ordered by timestamp.
+        timestamp: Datetime of topic creation or earliest episode. Used for temporal
+            context and ordering.
+        user_id_list: List of users involved in episodes of this topic.
+
+        participants: Optional list of participant names (enriched from user_id_list).
+        keywords: Optional extracted keywords for the topic (for keyword search).
+
+    Validation:
+        __post_init__ enforces non-empty topic_id, title, summary, and episode_ids.
+        These are the minimum required for retrieval and context generation.
+
+    Methods:
+        to_dict(): Serialize to Python dict (JSON-compatible, timestamps ISO format).
+        __repr__: Brief string representation with episode count.
+
+    Hierarchical structure (three-level hypergraph):
+        - Level 3 (Topic): Grouped related episodes [this class]
+        - Level 2 (Episode): Conversation segments with facts
+        - Level 1 (Fact): Atomic knowledge units
+
+    Retrieval flow:
+        1. Query → top-k topics (BM25 + dense fusion)
+        2. Topics → episodes within selected topics
+        3. Episodes → facts within selected episodes
+        4. Facts + context → LLM answer generation
+
+    Example:
+        >>> topic = Topic(
+        ...     topic_id="topic_001",
+        ...     title="John's Trip to Japan",
+        ...     summary="John traveled to Japan in Summer 2025...",
+        ...     episode_ids=["ep_001", "ep_002", "ep_003"],
+        ...     timestamp=datetime.datetime(2025, 5, 1),
+        ...     user_id_list=["user_123"]
+        ... )
+        >>> print(topic)  # "Topic(topic_id=topic_001, title=..., episode_count=3)"
     """
     topic_id: str
     title: str
