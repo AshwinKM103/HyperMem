@@ -3,10 +3,13 @@ DateTime utilities for HyperMem
 Simplified version without external dependencies
 """
 
+from __future__ import annotations
+
 import datetime
-from zoneinfo import ZoneInfo
-import os
 import logging
+import os
+from typing import Any, Optional
+from zoneinfo import ZoneInfo
 
 logger = logging.getLogger(__name__)
 
@@ -30,7 +33,7 @@ def get_now_with_timezone() -> datetime.datetime:
     return datetime.datetime.now(tz=timezone)
 
 
-def to_timezone(dt: datetime.datetime, tz: ZoneInfo = None) -> datetime.datetime:
+def to_timezone(dt: datetime.datetime, tz: Optional[ZoneInfo] = None) -> datetime.datetime:
     """
     Convert a datetime object to a specified timezone
     """
@@ -39,7 +42,7 @@ def to_timezone(dt: datetime.datetime, tz: ZoneInfo = None) -> datetime.datetime
     return dt.astimezone(tz)
 
 
-def to_iso_format(dt: datetime.datetime) -> str:
+def to_iso_format(dt: Optional[datetime.datetime]) -> Optional[str]:
     """
     Convert a datetime object to an ISO format string (with timezone)
     return 2025-09-16T20:20:06.517301+08:00
@@ -92,7 +95,7 @@ def to_timestamp_ms(dt: datetime.datetime) -> int:
     return int(dt.timestamp() * 1000)
 
 
-def to_timestamp_ms_universal(time_value) -> int:
+def to_timestamp_ms_universal(time_value: Any) -> int:
     """
     Universal time format to millisecond timestamp conversion function
     Supports multiple input formats:
@@ -144,7 +147,9 @@ def to_timestamp_ms_universal(time_value) -> int:
         return 0
 
 
-def from_iso_format(create_time, target_timezone: ZoneInfo = None) -> datetime.datetime:
+def from_iso_format(
+    create_time: Any, target_timezone: Optional[ZoneInfo] = None
+) -> datetime.datetime:
     """
     Convert a time value to a timezone-aware datetime object
 

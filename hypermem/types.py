@@ -6,11 +6,13 @@ Core data types for HyperMem hypergraph memory system.
 - Topic: Topic abstraction grouping related episodes
 """
 
-from enum import Enum
-from typing import List, Dict, Any, Optional
-from dataclasses import dataclass
+from __future__ import annotations
+
 import datetime
 import logging
+from dataclasses import dataclass
+from enum import Enum
+from typing import Any, Dict, List, Optional
 
 from hypermem.utils.datetime_utils import to_iso_format
 
@@ -85,7 +87,7 @@ class Episode:
     subject: Optional[str] = None
     episode_description: Optional[str] = None
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         if not self.event_id:
             raise ValueError("event_id is required")
         if not self.original_data:
@@ -172,7 +174,7 @@ class Fact:
     query_patterns: Optional[List[str]] = None
     timestamp: Optional[datetime.datetime] = None
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         if self.keywords is None:
             self.keywords = []
         if self.query_patterns is None:
@@ -271,7 +273,7 @@ class Topic:
     participants: Optional[List[str]] = None
     keywords: Optional[List[str]] = None
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         if not self.topic_id:
             raise ValueError("topic_id is required")
         if not self.title:

@@ -6,13 +6,16 @@ Three-Layer Hypergraph Structure Definition
 - L3: TopicNode — generalized topic information
 """
 
-import numpy as np
-from typing import Dict, List, Any, Optional
-from pydantic import BaseModel, Field
+from __future__ import annotations
+
 from datetime import datetime
 from enum import Enum
+from typing import Any, Dict, List, Optional
 
-from .types import Fact, Episode, Topic, RawDataType
+import numpy as np
+from pydantic import BaseModel, Field
+
+from .types import Episode, Fact, RawDataType, Topic
 
 
 # ==================== Role Type Enumerations ====================
@@ -383,7 +386,7 @@ class Hypergraph(BaseModel):
             'topics': len(self.topics)
         }
 
-    def add_node(self, layer: str, node_id: str, **kwargs):
+    def add_node(self, layer: str, node_id: str, **kwargs: Any) -> None:
         """
         Add node to specified layer
         
@@ -438,7 +441,7 @@ class Hypergraph(BaseModel):
         else:
             raise ValueError(f"Invalid layer: {layer}. Must be 'fact', 'episode', or 'topic'")
     
-    def add_hyperedge(self, layer: str, hyperedge_id: str, **kwargs):
+    def add_hyperedge(self, layer: str, hyperedge_id: str, **kwargs: Any) -> None:
         """
         Add hyperedge to specified layer and update connected nodes' adjacency lists
         
@@ -477,24 +480,24 @@ class Hypergraph(BaseModel):
     
     def get_node(self, layer: str, node_id: str) -> Dict[str, Any]:
         if layer == "fact":
-            node = self.facts.get(node_id)
-            return node.model_dump() if node else {}
+            fact_node = self.facts.get(node_id)
+            return fact_node.model_dump() if fact_node else {}
         elif layer == "episode":
-            node = self.episodes.get(node_id)
-            return node.model_dump() if node else {}
+            episode_node = self.episodes.get(node_id)
+            return episode_node.model_dump() if episode_node else {}
         elif layer == "topic":
-            node = self.topics.get(node_id)
-            return node.model_dump() if node else {}
+            topic_node = self.topics.get(node_id)
+            return topic_node.model_dump() if topic_node else {}
         else:
             raise ValueError(f"Invalid layer: {layer}. Must be 'fact', 'episode', or 'topic'")
-    
+
     def get_hyperedge(self, layer: str, hyperedge_id: str) -> Dict[str, Any]:
         if layer == "fact":
-            hyperedge = self.fact_hyperedges.get(hyperedge_id)
-            return hyperedge.model_dump() if hyperedge else {}
+            fact_hyperedge = self.fact_hyperedges.get(hyperedge_id)
+            return fact_hyperedge.model_dump() if fact_hyperedge else {}
         elif layer == "episode":
-            hyperedge = self.episode_hyperedges.get(hyperedge_id)
-            return hyperedge.model_dump() if hyperedge else {}
+            episode_hyperedge = self.episode_hyperedges.get(hyperedge_id)
+            return episode_hyperedge.model_dump() if episode_hyperedge else {}
         else:
             raise ValueError(f"Invalid layer: {layer}. Must be 'fact' or 'episode'")
     
@@ -510,17 +513,17 @@ class Hypergraph(BaseModel):
     
     def get_hyperedge_degree(self, layer: str, hyperedge_id: str) -> int:
         if layer == "fact":
-            hyperedge = self.fact_hyperedges.get(hyperedge_id)
-            return len(hyperedge.relation) if hyperedge else 0
+            fact_hyperedge = self.fact_hyperedges.get(hyperedge_id)
+            return len(fact_hyperedge.relation) if fact_hyperedge else 0
         elif layer == "episode":
-            hyperedge = self.episode_hyperedges.get(hyperedge_id)
-            return len(hyperedge.relation) if hyperedge else 0
+            episode_hyperedge = self.episode_hyperedges.get(hyperedge_id)
+            return len(episode_hyperedge.relation) if episode_hyperedge else 0
         else:
             return 0
     
     def validate_bidirectional_links(self) -> Dict[str, List[str]]:
         """Validate consistency of all bidirectional links in the hypergraph"""
-        errors = {
+        errors: Dict[str, List[str]] = {
             'fact_node_to_hyperedge': [],
             'fact_hyperedge_to_node': [],
             'fact_hyperedge_to_episode': [],
@@ -604,8 +607,8 @@ class Hypergraph(BaseModel):
                     )
         
         # L2: EpisodeHyperedge -> EpisodeNode
-        for hyperedge_id, hyperedge in self.episode_hyperedges.items():
-            for node_id, role in hyperedge.relation.items():
+        for hyperedge_id, episode_hyperedge in self.episode_hyperedges.items():
+            for node_id, role in episode_hyperedge.relation.items():
                 if node_id not in self.episodes:
                     errors['episode_hyperedge_to_node'].append(
                         f"Episode hyperedge '{hyperedge_id}' references non-existent episode '{node_id}'"
@@ -618,17 +621,17 @@ class Hypergraph(BaseModel):
                     errors['episode_hyperedge_to_node'].append(
                         f"Episode hyperedge '{hyperedge_id}' has role '{role}' for episode '{node_id}', but episode has role '{self.episodes[node_id].hyperedge[hyperedge_id]}'"
                     )
-        
+
         # L2-L3: EpisodeHyperedge -> TopicNode
-        for hyperedge_id, hyperedge in self.episode_hyperedges.items():
-            if hyperedge.topic_node_id:
-                if hyperedge.topic_node_id not in self.topics:
+        for hyperedge_id, episode_hyperedge in self.episode_hyperedges.items():
+            if episode_hyperedge.topic_node_id:
+                if episode_hyperedge.topic_node_id not in self.topics:
                     errors['episode_hyperedge_to_topic'].append(
-                        f"Episode hyperedge '{hyperedge_id}' references non-existent topic '{hyperedge.topic_node_id}'"
+                        f"Episode hyperedge '{hyperedge_id}' references non-existent topic '{episode_hyperedge.topic_node_id}'"
                     )
-                elif self.topics[hyperedge.topic_node_id].episode_hyperedge_id != hyperedge_id:
+                elif self.topics[episode_hyperedge.topic_node_id].episode_hyperedge_id != hyperedge_id:
                     errors['episode_hyperedge_to_topic'].append(
-                        f"Episode hyperedge '{hyperedge_id}' references topic '{hyperedge.topic_node_id}', but topic references hyperedge '{self.topics[hyperedge.topic_node_id].episode_hyperedge_id}'"
+                        f"Episode hyperedge '{hyperedge_id}' references topic '{episode_hyperedge.topic_node_id}', but topic references hyperedge '{self.topics[episode_hyperedge.topic_node_id].episode_hyperedge_id}'"
                     )
         
         # L2-L3: TopicNode -> EpisodeHyperedge
@@ -654,15 +657,15 @@ class HypergraphEmbedding(BaseModel):
     model_config = {"arbitrary_types_allowed": True}
     
     # L1 layer: Fact layer embeddings
-    facts: Dict[str, np.ndarray] = Field(default_factory=dict)
-    fact_hyperedges: Dict[str, np.ndarray] = Field(default_factory=dict)
-    
+    facts: Dict[str, "np.ndarray[Any, Any]"] = Field(default_factory=dict)
+    fact_hyperedges: Dict[str, "np.ndarray[Any, Any]"] = Field(default_factory=dict)
+
     # L2 layer: Episode layer embeddings
-    episodes: Dict[str, np.ndarray] = Field(default_factory=dict)
-    episode_hyperedges: Dict[str, np.ndarray] = Field(default_factory=dict)
-    
+    episodes: Dict[str, "np.ndarray[Any, Any]"] = Field(default_factory=dict)
+    episode_hyperedges: Dict[str, "np.ndarray[Any, Any]"] = Field(default_factory=dict)
+
     # L3 layer: Topic layer embeddings
-    topics: Dict[str, np.ndarray] = Field(default_factory=dict)
+    topics: Dict[str, "np.ndarray[Any, Any]"] = Field(default_factory=dict)
     
     def get_stats(self) -> Dict[str, int]:
         return {
@@ -674,7 +677,7 @@ class HypergraphEmbedding(BaseModel):
         }
     
     def to_dict(self) -> Dict[str, Any]:
-        def convert_numpy(obj):
+        def convert_numpy(obj: Any) -> Any:
             if isinstance(obj, np.ndarray):
                 return obj.tolist()
             elif isinstance(obj, dict):
@@ -683,16 +686,17 @@ class HypergraphEmbedding(BaseModel):
                 return [convert_numpy(item) for item in obj]
             else:
                 return obj
-        
-        return convert_numpy({
+
+        result: Dict[str, Any] = convert_numpy({
             'facts': self.facts,
             'fact_hyperedges': self.fact_hyperedges,
             'episodes': self.episodes,
             'episode_hyperedges': self.episode_hyperedges,
             'topics': self.topics
         })
-    
-    def add_embedding(self, layer: str, node_id: str, embedding: np.ndarray):
+        return result
+
+    def add_embedding(self, layer: str, node_id: str, embedding: "np.ndarray[Any, Any]") -> None:
         if layer == "fact":
             self.facts[node_id] = embedding
         elif layer == "fact_hyperedge":
@@ -706,7 +710,7 @@ class HypergraphEmbedding(BaseModel):
         else:
             raise ValueError(f"Invalid layer: {layer}. Must be 'fact', 'episode', 'topic', 'fact_hyperedge', or 'episode_hyperedge'")
 
-    def get_embedding(self, layer: str, node_id: str) -> np.ndarray:
+    def get_embedding(self, layer: str, node_id: str) -> "np.ndarray[Any, Any]":
         if layer == "fact":
             return self.facts.get(node_id, np.array([]))
         elif layer == "fact_hyperedge":
@@ -721,7 +725,7 @@ class HypergraphEmbedding(BaseModel):
             raise ValueError(f"Invalid layer: {layer}. Must be 'fact', 'episode', 'topic', 'fact_hyperedge', or 'episode_hyperedge'")
     
     
-def _print_hypergraph(hypergraph):
+def _print_hypergraph(hypergraph: "Hypergraph") -> None:
     print("  L1 Layer - Fact Layer:")
     print("    Fact Nodes:")
     for fact_id, fact_data in hypergraph.facts.items():
@@ -735,8 +739,8 @@ def _print_hypergraph(hypergraph):
     for episode_id, episode_data in hypergraph.episodes.items():
         print(f"      {episode_id}: {episode_data}")
     print("    Episode Hyperedges:")
-    for hyperedge_id, hyperedge_data in hypergraph.episode_hyperedges.items():
-        print(f"      {hyperedge_id}: {hyperedge_data}")
+    for episode_hyperedge_id, episode_hyperedge_data in hypergraph.episode_hyperedges.items():
+        print(f"      {episode_hyperedge_id}: {episode_hyperedge_data}")
     
     print("  L3 Layer - Topic Layer:")
     print("    Topic Nodes:")
@@ -744,7 +748,7 @@ def _print_hypergraph(hypergraph):
         print(f"      {topic_id}: {topic_data}")
 
 
-def _test():
+def _test() -> None:
     print("=== Testing Hypergraph Basic Functionality ===")
     
     hypergraph = Hypergraph()

@@ -23,6 +23,7 @@ import re
 import sys
 import uuid
 from pathlib import Path
+from typing import Any
 
 # Patterns for secret-like key=value pairs in free-text log messages, e.g.
 # "api_key=sk-abc123", "token: eyJhbGciOi...", "password='hunter2'".
@@ -75,7 +76,7 @@ class JSONFormatter(logging.Formatter):
         return json.dumps(payload, default=str)
 
 
-def configure_logging(cfg) -> None:
+def configure_logging(cfg: Any) -> None:
     """One-time root logger setup driven by a HyperMemConfig-shaped config.
 
     Adds a file handler (writing to ``cfg.logging.log_dir``) and, when
@@ -86,6 +87,12 @@ def configure_logging(cfg) -> None:
         cfg: A config object exposing ``cfg.logging.level``, ``cfg.logging.log_dir``,
             and ``cfg.logging.json_format`` (e.g. the composed HyperMemConfig, or
             any object/DictConfig with the same attribute shape).
+
+    Note:
+        Typed as ``Any`` rather than a Protocol because callers pass either the
+        dataclass-based HyperMemConfig or an OmegaConf ``DictConfig`` built from
+        Hydra composition; both satisfy the same duck-typed attribute shape but
+        share no common base class.
     """
     global _ROOT_CONFIGURED
     if _ROOT_CONFIGURED:
