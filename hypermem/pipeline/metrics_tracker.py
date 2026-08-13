@@ -23,7 +23,7 @@ if TYPE_CHECKING:
 try:
     import wandb
 except ImportError:  # pragma: no cover - exercised when the optional extra isn't installed
-    wandb = None  # type: ignore[assignment]
+    wandb = None
 
 
 class MetricPhase(str, Enum):

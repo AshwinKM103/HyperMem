@@ -17,11 +17,11 @@ Usage:
     python eval.py --stages 1 3 5     # Run only the specified stages
 """
 
+import argparse
 import os
+import subprocess
 import sys
 import time
-import argparse
-import subprocess
 from datetime import datetime
 from pathlib import Path
 

@@ -5,14 +5,13 @@ Detects episode boundaries in conversation data and extracts
 structured Episode objects with episodic memory generation.
 """
 
-import time
-from typing import Dict, Any, Optional, List
-from datetime import datetime
-from dataclasses import dataclass
-import uuid
-import json
-import re
 import asyncio
+import json
+import time
+import uuid
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Any, Dict, List, Optional
 
 try:
     import json_repair
@@ -20,16 +19,19 @@ try:
 except ImportError:
     HAS_JSON_REPAIR = False
 
+from hypermem.extractors.episode_extractor import (
+    EpisodeExtractor,
+    EpisodeExtractRequest,
+    RawData,
+    StatusResult,
+)
 from hypermem.llm.llm_provider import LLMProvider
-from hypermem.types import RawDataType, Episode
 from hypermem.prompts.conv_prompts import CONV_BOUNDARY_DETECTION_PROMPT
 from hypermem.prompts.episode_prompts import (
-    EPISODE_GENERATION_PROMPT,
     DEFAULT_CUSTOM_INSTRUCTIONS,
+    EPISODE_GENERATION_PROMPT,
 )
-from hypermem.extractors.episode_extractor import (
-    EpisodeExtractor, RawData, StatusResult, EpisodeExtractRequest
-)
+from hypermem.types import Episode, RawDataType
 from hypermem.utils.logger import get_logger
 
 logger = get_logger(__name__)

@@ -24,23 +24,19 @@ Example:
     )
 """
 
-from typing import List, Optional, Dict, Any
-from hypermem.utils.logger import get_logger
-from hypermem.types import Episode, Topic, Fact
-from hypermem.structure import (
-    Hypergraph,
-    FactNode,
-    EpisodeNode,
-    TopicNode
-)
+from typing import Any, Dict, List, Optional
+
 from hypermem.extractors.fact_extractor import (
     FactExtractResult,
-    FactHyperedgeExtractResult
+    FactHyperedgeExtractResult,
 )
 from hypermem.extractors.topic_extractor import (
+    EpisodeHyperedgeExtractResult,
     TopicExtractResult,
-    EpisodeHyperedgeExtractResult
 )
+from hypermem.structure import EpisodeNode, FactNode, Hypergraph, TopicNode
+from hypermem.types import Episode
+from hypermem.utils.logger import get_logger
 
 logger = get_logger(__name__)
 

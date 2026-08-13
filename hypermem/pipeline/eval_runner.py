@@ -76,10 +76,9 @@ class EvaluationRunner:
 
     def _load_test_set(self) -> list[dict[str, Any]]:
         with self.eval_config.test_set_path.open(encoding="utf-8") as f:
-            data = json.load(f)
-        if isinstance(data, dict):
-            data = [data]
-        return data
+            data: Any = json.load(f)
+        records: list[dict[str, Any]] = [data] if isinstance(data, dict) else data
+        return records
 
     # ---------------------------------------------------------------- retrieval
 
@@ -146,11 +145,13 @@ class EvaluationRunner:
         try:
             from nltk.translate.bleu_score import SmoothingFunction, sentence_bleu
 
-            return sentence_bleu(
+            # nltk has no type stubs; sentence_bleu is dynamically typed as Any.
+            score: float = sentence_bleu(
                 [gold.split()],
                 prediction.split(),
                 smoothing_function=SmoothingFunction().method1,
             )
+            return score
         except (ImportError, LookupError) as exc:
             logger.debug("Falling back to token-overlap BLEU approximation: %s", exc)
             return EvaluationRunner._bleu_fallback(prediction, gold)
@@ -170,7 +171,9 @@ class EvaluationRunner:
             from rouge_score import rouge_scorer
 
             scorer = rouge_scorer.RougeScorer(["rougeL"], use_stemmer=True)
-            return scorer.score(gold, prediction)["rougeL"].fmeasure
+            # rouge_score has no type stubs; fmeasure is dynamically typed as Any.
+            fmeasure: float = scorer.score(gold, prediction)["rougeL"].fmeasure
+            return fmeasure
         except ImportError as exc:
             logger.debug("Falling back to LCS-based ROUGE-L approximation: %s", exc)
             return EvaluationRunner._rouge_l_fallback(prediction, gold)

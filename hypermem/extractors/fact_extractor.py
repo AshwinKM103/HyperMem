@@ -17,12 +17,11 @@ Methods:
   Returns: (FactExtractResult, FactHyperedgeExtractResult)
 """
 
-import re
 import json
 import uuid
-from typing import List, Optional, Dict, Any, Tuple
 from dataclasses import dataclass
 from datetime import datetime
+from typing import Any, Dict, List, Optional, Tuple
 
 # Approach 3.1: Use json_repair library for JSON repair
 try:
@@ -32,14 +31,14 @@ except ImportError:
     HAS_JSON_REPAIR = False
     print("Warning: json_repair library is not installed. Standard json parsing will be used. Install with: pip install json-repair")
 
-from hypermem.utils.logger import get_logger
 from hypermem.llm.llm_provider import LLMProvider
-from hypermem.types import Fact, Episode, Topic
-from hypermem.structure import FactHyperedge, FactRole
 from hypermem.prompts.fact_prompts import (
     FACT_EXTRACTION_PROMPT,
-    FACT_ROLE_ASSIGNMENT_PROMPT
+    FACT_ROLE_ASSIGNMENT_PROMPT,
 )
+from hypermem.structure import FactHyperedge, FactRole
+from hypermem.types import Episode, Fact, Topic
+from hypermem.utils.logger import get_logger
 
 logger = get_logger(__name__)
 

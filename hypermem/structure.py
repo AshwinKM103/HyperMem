@@ -17,7 +17,6 @@ from pydantic import BaseModel, Field
 
 from .types import Episode, Fact, RawDataType, Topic
 
-
 # ==================== Role Type Enumerations ====================
 
 class FactRole(str, Enum):

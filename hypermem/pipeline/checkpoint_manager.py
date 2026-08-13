@@ -35,7 +35,8 @@ class CheckpointManager:
         if not path.exists():
             return None
         with path.open(encoding="utf-8") as f:
-            return json.load(f)
+            data: dict[str, Any] = json.load(f)
+        return data
 
     def delete(self, stage_num: int) -> None:
         path = self._path(stage_num)

@@ -9,29 +9,29 @@ This module contains extractors for building hypergraph memory structures:
 - HypergraphExtractor: Build complete hypergraph from extraction results
 """
 
+from hypermem.extractors.conv_episode_extractor import (
+    BoundaryDetectionResult,
+    ConvEpisodeExtractor,
+    ConvEpisodeExtractRequest,
+)
 from hypermem.extractors.episode_extractor import (
     EpisodeExtractor,
     EpisodeExtractRequest,
     RawData,
     StatusResult,
 )
-from hypermem.extractors.conv_episode_extractor import (
-    ConvEpisodeExtractor,
-    ConvEpisodeExtractRequest,
-    BoundaryDetectionResult,
-)
 from hypermem.extractors.fact_extractor import (
     FactExtractor,
     FactExtractResult,
     FactHyperedgeExtractResult,
 )
+from hypermem.extractors.hypergraph_extractor import HypergraphExtractor
 from hypermem.extractors.topic_extractor import (
+    EpisodeHyperedgeExtractResult,
     TopicExtractor,
     TopicExtractRequest,
     TopicExtractResult,
-    EpisodeHyperedgeExtractResult,
 )
-from hypermem.extractors.hypergraph_extractor import HypergraphExtractor
 
 __all__ = [
     "EpisodeExtractor",

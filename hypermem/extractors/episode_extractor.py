@@ -5,16 +5,15 @@ Provides the base class and data structures for detecting episode boundaries
 in various types of content (conversations, emails, notes, etc.).
 """
 
-from abc import ABC, abstractmethod
-from dataclasses import dataclass
-from typing import List, Dict, Any, Optional
-from datetime import datetime
 import json
 import re
+from abc import ABC, abstractmethod
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Any, Dict, List, Optional
 
 from hypermem.llm.llm_provider import LLMProvider
-from hypermem.types import RawDataType, Episode
-
+from hypermem.types import Episode, RawDataType
 
 iso_pattern = r'^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}'
 
