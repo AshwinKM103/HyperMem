@@ -1,4 +1,9 @@
-# Prompts for LLM-based conversation processing
+"""Prompt templates for conversation episode boundary detection.
+
+Provides LLM prompts for determining when a conversation transitions from one
+episode to another based on topic changes, time gaps, and participant shifts.
+"""
+
 CONV_BOUNDARY_DETECTION_PROMPT = """
 You are an episodic memory boundary detection expert. You need to determine if the newly added dialogue should end the current episode and start a new one.
 

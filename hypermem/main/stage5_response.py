@@ -1,27 +1,52 @@
+"""Stage 5: Response generation using retrieved hypergraph context.
+
+Generates natural language answers to queries using the context retrieved in Stage 4.
+Uses LLM-based answer generation with retrieved facts, episodes, and topics.
+
+This is the final generation stage before evaluation.
+"""
+
+from __future__ import annotations
+
 import asyncio
 import json
 import os
 import sys
 from pathlib import Path
 from time import time
+from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 
 import pandas as pd
 from openai import AsyncOpenAI
-from rich.progress import (
-    Progress, SpinnerColumn, TextColumn, BarColumn, TaskProgressColumn,
-    TimeElapsedColumn, TimeRemainingColumn, MofNCompleteColumn
-)
 from rich.console import Console
+from rich.progress import (
+    BarColumn,
+    Progress,
+    SpinnerColumn,
+    TaskID,
+    TextColumn,
+    TimeElapsedColumn,
+    TimeRemainingColumn,
+)
 
 from hypermem.config import ExperimentConfig
-from hypermem.prompts.answer_prompts import ANSWER_PROMPT_NEMORI, ANSWER_PROMPT_NEMORI_COT
+from hypermem.prompts.answer_prompts import (
+    ANSWER_PROMPT_NEMORI,
+    ANSWER_PROMPT_NEMORI_COT,
+)
 
 console = Console()
 
 
-async def locomo_response(llm_client, llm_config, context: str, question: str, experiment_config: ExperimentConfig) -> str:
+async def locomo_response(
+    llm_client: AsyncOpenAI,
+    llm_config: dict[str, Any],
+    context: str,
+    question: str,
+    experiment_config: ExperimentConfig,
+) -> tuple[str, dict[str, Any]]:
     if experiment_config.answer_type == "cot":
         prompt = ANSWER_PROMPT_NEMORI_COT.format(
             context=context,
@@ -81,13 +106,22 @@ async def locomo_response(llm_client, llm_config, context: str, question: str, e
     return result, token_usage
 
 
-async def process_qa(qa, search_result, oai_client, llm_config, experiment_config):
+async def process_qa(
+    qa: dict[str, Any],
+    search_result: dict[str, Any],
+    oai_client: AsyncOpenAI,
+    llm_config: dict[str, Any],
+    experiment_config: ExperimentConfig,
+) -> tuple[dict[str, Any], dict[str, Any]]:
     start = time()
-    query = qa.get("question")
+    query: str = qa.get("question", "")
     gold_answer = qa.get("answer")
     qa_category = qa.get("category")
 
-    answer, token_usage = await locomo_response(oai_client, llm_config, search_result.get("context"), query, experiment_config)
+    context: str = search_result.get("context", "")
+    answer, token_usage = await locomo_response(
+        oai_client, llm_config, context, query, experiment_config
+    )
 
     response_duration_s = time() - start
     response_duration_ms = response_duration_s * 1000
@@ -108,7 +142,7 @@ async def process_qa(qa, search_result, oai_client, llm_config, experiment_confi
     return response_data, token_usage
 
 
-async def main(search_path, save_path):
+async def main(search_path: str | Path, save_path: str | Path) -> None:
     console.print("\n[bold cyan]" + "="*80 + "[/bold cyan]")
     console.print("[bold cyan]Stage 5: Response Generation[/bold cyan]")
     console.print("[bold cyan]" + "="*80 + "[/bold cyan]\n")
@@ -157,7 +191,13 @@ async def main(search_path, save_path):
         
         all_groups_data.append((group_idx, group_id, matched_pairs))
     
-    async def process_group_with_semaphore(group_idx, group_id, matched_pairs, progress, task_id):
+    async def process_group_with_semaphore(
+        group_idx: int,
+        group_id: str,
+        matched_pairs: list[tuple[dict[str, Any], dict[str, Any]]],
+        progress: Progress,
+        task_id: TaskID,
+    ) -> tuple[str, list[dict[str, Any]], list[dict[str, Any]]]:
         """Conversation processing function with semaphore-based concurrency control"""
         async with group_semaphore:
             progress.start_task(task_id)
@@ -165,8 +205,10 @@ async def main(search_path, save_path):
 
             # Each conversation has its own request semaphore to limit its concurrency
             per_group_semaphore = asyncio.Semaphore(max_requests_per_group)
-            
-            async def process_single_qa(qa, search_result):
+
+            async def process_single_qa(
+                qa: dict[str, Any], search_result: dict[str, Any]
+            ) -> tuple[dict[str, Any], dict[str, Any]]:
                 async with per_group_semaphore:
                     return await process_qa(qa, search_result, oai_client, llm_config, experiment_config)
             
@@ -281,7 +323,7 @@ async def main(search_path, save_path):
         conv_stats_file = token_stats_dir / f"token_stats_conv_{conv_id}.json"
         if conv_stats_file.exists():
             try:
-                with open(conv_stats_file, "r", encoding="utf-8") as f:
+                with open(conv_stats_file, encoding="utf-8") as f:
                     conv_stats_data = json.load(f)
             except Exception:
                 conv_stats_data = {"conv_id": conv_id}
@@ -316,7 +358,7 @@ async def main(search_path, save_path):
             json.dump(conv_stats_data, f, ensure_ascii=False, indent=2)
     
     # Print token statistics
-    console.print(f"\n[bold yellow]Token Usage:[/bold yellow]")
+    console.print("\n[bold yellow]Token Usage:[/bold yellow]")
     console.print(f"  prompt={total_response_token_stats['prompt_tokens']:,}, "
                   f"completion={total_response_token_stats['completion_tokens']:,}, "
                   f"total={total_response_token_stats['total_tokens']:,}, "
@@ -326,7 +368,7 @@ async def main(search_path, save_path):
     summary_file = token_stats_dir / "summary.json"
     if summary_file.exists():
         try:
-            with open(summary_file, "r", encoding="utf-8") as f:
+            with open(summary_file, encoding="utf-8") as f:
                 summary_data = json.load(f)
         except Exception:
             summary_data = {}

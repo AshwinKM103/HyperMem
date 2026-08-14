@@ -1,4 +1,8 @@
-# Topic extraction prompts
+"""Prompt templates for topic extraction and matching.
+
+Provides LLM prompts for creating new topics from episodes, updating existing topics,
+matching episodes to topics, and assigning roles/weights to episodes within topics.
+"""
 
 # ========== Topic Creation ==========
 

@@ -49,7 +49,15 @@ logger = get_logger(__name__)
 
 @dataclass
 class SimilarEpisode:
-    """Similar episode information"""
+    """Result of episode similarity search.
+
+    Captures a single similar episode with its relevance score and retrieval reasoning.
+
+    Attributes:
+        episode_id: ID of the similar episode.
+        similarity_score: Relevance score (0.0-1.0, higher is more similar).
+        reasoning: Retrieval method or explanation for similarity.
+    """
 
     episode_id: str
     similarity_score: float  # Similarity score (0.0-1.0)
@@ -58,7 +66,15 @@ class SimilarEpisode:
 
 @dataclass
 class SimilarTopic:
-    """Similar topic information"""
+    """Result of topic similarity search.
+
+    Captures a single similar topic with its relevance score and retrieval reasoning.
+
+    Attributes:
+        topic_id: ID of the similar topic.
+        similarity_score: Relevance score (0.0-1.0, higher is more similar).
+        reasoning: Retrieval method or explanation for similarity.
+    """
 
     topic_id: str
     similarity_score: float  # Similarity score (0.0-1.0)
@@ -67,33 +83,66 @@ class SimilarTopic:
 
 @dataclass
 class SimilarEpisodeResult:
-    """Stage 1 output: Episode similarity detection result"""
+    """Stage 1 result: Episode similarity detection.
+
+    Bundles similar episodes found via retrieval with overall reasoning.
+
+    Attributes:
+        has_similar: True if any similar episodes were found.
+        similar_episodes: List of SimilarEpisode objects.
+        reasoning: Overall reasoning for the similarity search result.
+    """
 
     has_similar: bool  # Whether there are similar episodes
     similar_episodes: list[SimilarEpisode]  # List of similar episodes
     reasoning: str  # Overall reasoning explanation
 
     def get_episode_ids(self) -> list[str]:
-        """Get list of similar episode IDs"""
+        """Extract episode IDs from similar episodes.
+
+        Returns:
+            List of episode IDs from the similar episodes.
+        """
         return [mc.episode_id for mc in self.similar_episodes]
 
 
 @dataclass
 class SimilarTopicResult:
-    """Stage 2 output: Topic similarity detection result"""
+    """Stage 2 result: Topic similarity detection.
+
+    Bundles similar topics found via retrieval with overall reasoning.
+
+    Attributes:
+        has_similar: True if any similar topics were found.
+        similar_topics: List of SimilarTopic objects.
+        reasoning: Overall reasoning for the similarity search result.
+    """
 
     has_similar: bool  # Whether there are similar topics
     similar_topics: list[SimilarTopic]  # List of similar topics
     reasoning: str  # Overall reasoning explanation
 
     def get_topic_ids(self) -> list[str]:
-        """Get list of similar topic IDs"""
+        """Extract topic IDs from similar topics.
+
+        Returns:
+            List of topic IDs from the similar topics.
+        """
         return [s.topic_id for s in self.similar_topics]
 
 
 @dataclass
 class TopicExtractRequest:
-    """Topic extraction request"""
+    """Request to extract or update topics for a new episode.
+
+    Bundles the new episode with historical context (prior episodes and existing topics)
+    for topic creation or update decisions.
+
+    Attributes:
+        history_episode_list: Prior episodes for similarity comparison.
+        new_episode: The new episode to assign to a topic.
+        existing_topics: Existing topics in the system (optional).
+    """
 
     history_episode_list: list[Episode]
     new_episode: Episode
@@ -137,7 +186,7 @@ class EpisodeHyperedgeExtractResult:
     # Statistics
     episode_count: int = 0
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         """Compute statistics"""
         # Episode count is calculated from the number of connections in the hyperedge
         if self.episode_hyperedge:
@@ -163,10 +212,12 @@ class TopicExtractor:
 
     def __init__(
         self,
-        llm_provider=LLMProvider,
+        # Defaults to the LLMProvider *class* as a sentinel; every concrete caller
+        # passes a real instance, so this default is never used as a provider.
+        llm_provider: LLMProvider = LLMProvider,  # type: ignore[assignment]
         topic_match_batch_size: int = 10,  # Max topics per LLM matching call
         topic_match_confidence_threshold: float = 0.6,
-    ):
+    ) -> None:
         """
         Initialize the topic extractor (LLM-based matching)
 
@@ -182,7 +233,7 @@ class TopicExtractor:
         self.topic_match_batch_size = topic_match_batch_size
         self.topic_match_confidence_threshold = topic_match_confidence_threshold
 
-    def _format_episode_display(self, episode: Episode, simple_id: str = None) -> str:
+    def _format_episode_display(self, episode: Episode, simple_id: str | None = None) -> str:
         """Format a single episode (for LLM display). If simple_id provided, use it instead of UUID."""
         lines = []
         lines.append(f"Episode ID: {simple_id if simple_id else episode.event_id}")

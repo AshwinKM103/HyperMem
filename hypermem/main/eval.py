@@ -17,11 +17,13 @@ Usage:
     python eval.py --stages 1 3 5     # Run only the specified stages
 """
 
+from __future__ import annotations
+
+import argparse
 import os
+import subprocess
 import sys
 import time
-import argparse
-import subprocess
 from datetime import datetime
 from pathlib import Path
 
@@ -29,7 +31,7 @@ from pathlib import Path
 EVAL_DIR = Path(__file__).parent.absolute()
 
 
-def get_stage_info():
+def get_stage_info() -> dict[int, dict[str, str]]:
     """Get information for each stage"""
     return {
         1: {
@@ -65,7 +67,7 @@ def get_stage_info():
     }
 
 
-def run_stage(stage_num: int, stage_info: dict) -> bool:
+def run_stage(stage_num: int, stage_info: dict[str, str]) -> bool:
     """
     Run a single stage
 
@@ -102,7 +104,7 @@ def run_stage(stage_num: int, stage_info: dict) -> bool:
         print(f"   Env: HYPERMEM_EXPERIMENT_NAME={env_name}")
 
         # Run the script using subprocess, inheriting env vars
-        result = subprocess.run(
+        subprocess.run(
             [sys.executable, str(script_path)],
             cwd=str(EVAL_DIR.parent.parent),
             env=os.environ.copy(),
@@ -126,7 +128,7 @@ def run_stage(stage_num: int, stage_info: dict) -> bool:
         return False
 
 
-def main():
+def main() -> None:
     parser = argparse.ArgumentParser(
         description="HyperMem Full Evaluation Pipeline",
         formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -209,7 +211,7 @@ Examples:
     
     # Run each stage
     total_start = time.time()
-    results = {}
+    results: dict[int, bool] = {}
     
     for stage_num in stages_to_run:
         success = run_stage(stage_num, stage_info[stage_num])

@@ -1,3 +1,9 @@
+"""Prompt templates for episode extraction and generation.
+
+Provides LLM prompts for converting conversations to structured episodic memories
+with time handling, summaries, and participant information.
+"""
+
 DEFAULT_CUSTOM_INSTRUCTIONS = """
 Follow these principles when generating episodic memories:
 1. Each episode should be a complete, independent story or event

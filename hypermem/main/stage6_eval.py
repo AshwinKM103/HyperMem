@@ -1,7 +1,14 @@
+"""Stage 6: Final evaluation of response quality.
+
+Computes evaluation metrics on generated responses including BLEU, ROUGE-L,
+METEOR, BERTScore, and semantic similarity. Generates evaluation reports.
+"""
+
 import asyncio
 import json
 import logging
 import os
+
 os.environ["HF_ENDPOINT"] = "https://hf-mirror.com"
 import re
 import sys
@@ -17,14 +24,18 @@ from nltk.translate.bleu_score import SmoothingFunction, sentence_bleu
 from nltk.translate.meteor_score import meteor_score
 from openai import AsyncOpenAI
 from pydantic import BaseModel, Field
+from rich.console import Console
+from rich.progress import (
+    BarColumn,
+    Progress,
+    SpinnerColumn,
+    TextColumn,
+    TimeElapsedColumn,
+    TimeRemainingColumn,
+)
 from rouge_score import rouge_scorer
 from scipy.spatial.distance import cosine
 from sentence_transformers import SentenceTransformer
-from rich.progress import (
-    Progress, SpinnerColumn, TextColumn, BarColumn, TaskProgressColumn,
-    TimeElapsedColumn, TimeRemainingColumn, MofNCompleteColumn
-)
-from rich.console import Console
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 

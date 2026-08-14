@@ -1,12 +1,45 @@
-from typing import List
-import requests
-from requests.adapters import HTTPAdapter
-from urllib3.util.retry import Retry
-import numpy as np
+"""Embedding provider for converting text to vector embeddings.
+
+Provides HTTP-based client for embedding APIs (e.g., Qwen3-Embedding models).
+Includes cosine similarity computation and automatic retry logic for resilience.
+"""
+
+from __future__ import annotations
+
 import time
 
+import numpy as np
+import requests
+from numpy.typing import NDArray
+from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
+
+
 class EmbeddingProvider:
-    def __init__(self, base_url: str, model_name: str, timeout: int = 120, max_retries: int = 5):
+    """Client for remote embedding service via HTTP API.
+
+    Converts text to embeddings using Qwen3-Embedding or compatible API.
+    Includes automatic retry logic with exponential backoff and cosine similarity.
+
+    Attributes:
+        base_url: HTTP endpoint for embedding requests (e.g., http://localhost:11000/v1/embeddings).
+        model_name: Name of the embedding model (e.g., Qwen3-Embedding-4B).
+        timeout: Request timeout in seconds (default: 120).
+        max_retries: Maximum retry attempts on connection failures (default: 5).
+        session: Requests session with retry strategy configured.
+    """
+
+    def __init__(
+        self, base_url: str, model_name: str, timeout: int = 120, max_retries: int = 5
+    ) -> None:
+        """Initialize embedding provider.
+
+        Args:
+            base_url: HTTP endpoint for the embedding API.
+            model_name: Model name to use (validated to contain 'Qwen3').
+            timeout: Request timeout in seconds.
+            max_retries: Number of retry attempts.
+        """
         self.base_url = base_url
         self.model_name = model_name
         self.timeout = timeout
@@ -24,7 +57,9 @@ class EmbeddingProvider:
         self.session.mount("http://", adapter)
         self.session.mount("https://", adapter)
 
-    def cosine_similarity(self, query_vec: np.ndarray, doc_vecs: np.ndarray) -> np.ndarray:
+    def cosine_similarity(
+        self, query_vec: NDArray[np.float64], doc_vecs: NDArray[np.float64]
+    ) -> NDArray[np.float64]:
         """
         Calculates cosine similarity between a query vector and multiple document vectors.
 
@@ -47,16 +82,31 @@ class EmbeddingProvider:
         # Replace 0s in denominator with a small number to avoid division by zero
         denominator[denominator == 0] = 1e-9
         
-        similarity_scores = dot_product / denominator
-        
+        similarity_scores: NDArray[np.float64] = dot_product / denominator
+
         return similarity_scores
         
-    def embed(self, texts: List[str]) -> List[List[float]]:
+    def embed(self, texts: list[str]) -> list[list[float]]:
+        """Convert a batch of text strings to embeddings.
+
+        Sends texts to the embedding API and retrieves their vector representations.
+        Automatically retries on connection errors with exponential backoff.
+
+        Args:
+            texts: List of text strings to embed.
+
+        Returns:
+            List of embedding vectors (each is a list of floats).
+
+        Raises:
+            ValueError: If model is not a Qwen3-Embedding variant.
+            RuntimeError: If all retry attempts fail.
+        """
         if 'Qwen3' not in self.model_name:
             raise ValueError(f"Model {self.model_name} is not supported, only Qwen3-Embedding series models is supported")
 
         # Manual retry logic (handles connection interruption and other exceptions)
-        last_exception = None
+        last_exception: Exception | None = None
         for attempt in range(self.max_retries):
             try:
                 response = self.session.post(
@@ -80,7 +130,9 @@ class EmbeddingProvider:
                 raise e
         
         # All retries exhausted
-        raise last_exception
+        if last_exception is not None:
+            raise last_exception
+        raise RuntimeError(f"Embedding request failed after {self.max_retries} retries")
 
 if __name__ == "__main__":
     inputs = [

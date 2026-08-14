@@ -1,0 +1,9 @@
+# @package _global_
+# Enable/disable individual pipeline stages. All on by default (full pipeline).
+stages:
+  stage1_memory_extraction: true
+  stage2_hypergraph_extraction: true
+  stage3_hypergraph_index: true
+  stage4_hypergraph_retrieval: true
+  stage5_response: true
+  stage6_eval: true
