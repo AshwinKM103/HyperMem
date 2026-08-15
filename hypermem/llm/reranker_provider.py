@@ -1,10 +1,14 @@
-"""
-Qwen3-Reranker provider via vLLM HTTP completions API.
+"""Qwen3-Reranker provider via the vLLM HTTP completions API.
 
-Parameters aligned with official usage:
-- logprobs=20 (official uses 20, not 5)
-- default logprob=-10 when token not found (official uses -10, not -100)
-- score = true_score / (true_score + false_score)
+Relevance is read out of a single generated token: the model is asked whether a document meets
+a query, and the returned "yes" and "no" logprobs are exponentiated and normalised, so the
+score is `yes_prob / (yes_prob + no_prob)` and lands in [0.0, 1.0].
+
+The scoring parameters deliberately match Qwen's own reference usage rather than more common
+defaults. Requests ask for the top 20 logprobs, not 5, because "yes" or "no" can fall outside a
+narrower window; and when either token is missing from that window it is assigned a logprob of
+-10, not -100, which keeps an absent token merely unlikely instead of numerically zero. Both
+choices change scores, so diverging from them makes results incomparable with upstream.
 
 Reference: https://huggingface.co/Qwen/Qwen3-Reranker-4B
 """
@@ -17,6 +21,10 @@ import time
 import requests
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
+
+from hypermem.utils.logger import StructuredLogger
+
+logger = StructuredLogger(__name__)
 
 
 class RerankerProvider:
@@ -133,7 +141,7 @@ class RerankerProvider:
                     requests.exceptions.ChunkedEncodingError) as e:
                 last_exception = e
                 wait_time = 2 ** attempt
-                print(f"    [!] Reranker connection failed (attempt {attempt + 1}/{self.max_retries}), retrying in {wait_time}s: {str(e)[:50]}")
+                logger.error(f"    [!] Reranker connection failed (attempt {attempt + 1}/{self.max_retries}), retrying in {wait_time}s: {str(e)[:50]}")
                 time.sleep(wait_time)
             except Exception as e:
                 raise e

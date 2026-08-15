@@ -14,6 +14,10 @@ from numpy.typing import NDArray
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
+from hypermem.utils.logger import StructuredLogger
+
+logger = StructuredLogger(__name__)
+
 
 class EmbeddingProvider:
     """Client for remote embedding service via HTTP API.
@@ -123,7 +127,7 @@ class EmbeddingProvider:
                     requests.exceptions.ChunkedEncodingError) as e:
                 last_exception = e
                 wait_time = 2 ** attempt  # Exponential backoff: 1, 2, 4, 8, 16 seconds
-                print(f"    [!] Connection failed (attempt {attempt + 1}/{self.max_retries}), retrying in {wait_time}s: {str(e)[:50]}")
+                logger.error(f"    [!] Connection failed (attempt {attempt + 1}/{self.max_retries}), retrying in {wait_time}s: {str(e)[:50]}")
                 time.sleep(wait_time)
             except Exception as e:
                 # Raise other errors directly
@@ -141,4 +145,4 @@ if __name__ == "__main__":
     ]
 
     reranker = EmbeddingProvider(base_url="http://0.0.0.0:11000/v1/embeddings", model_name="Qwen3-Embedding-4B")
-    print(reranker.embed(inputs))
+    logger.info(reranker.embed(inputs))

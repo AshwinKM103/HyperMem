@@ -28,8 +28,6 @@ from rich.progress import (
     TimeRemainingColumn,
 )
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
-
 import dataclasses
 
 from hypermem.config import ExperimentConfig
@@ -49,8 +47,10 @@ from hypermem.llm.llm_provider import LLMProvider
 from hypermem.structure import EpisodeHyperedge, FactHyperedge, Hypergraph
 from hypermem.types import Episode, Fact, RawDataType, Topic
 from hypermem.utils.datetime_utils import from_iso_format, to_iso_format
+from hypermem.utils.logger import StructuredLogger
 
 console = Console()
+logger = StructuredLogger(__name__)
 
 # Extraction failure retry configuration
 MAX_EXTRACTION_RETRIES = 100
@@ -224,7 +224,7 @@ def load_fact_results(
         return (fact_results, fact_hyperedge_results)
 
     except Exception as e:
-        console.print(f"[yellow][!] Failed to load fact results: {e}[/yellow]")
+        logger.warn(f"[!] Failed to load fact results: {e}")
         import traceback
 
         traceback.print_exc()
@@ -376,7 +376,7 @@ def load_topic_results(
         return (topic_result, episode_hyperedge_results)
 
     except Exception as e:
-        console.print(f"[yellow][!] Failed to load topic results: {e}[/yellow]")
+        logger.warn(f"[!] Failed to load topic results: {e}")
         import traceback
 
         traceback.print_exc()
@@ -412,6 +412,24 @@ def load_episodes_from_json(file_path: str) -> list[Episode]:
 # ==================== Topic Extraction ====================
 
 
+def _merge_topics_into_map(
+    topic_result: TopicExtractResult, topic_map: dict[str, Topic]
+) -> None:
+    """Merge newly extracted topics into the running deduplicated topic map."""
+    for topic in topic_result.topics:
+        topic_map[topic.topic_id] = topic
+
+
+def _merge_episode_hyperedges_into_map(
+    episode_hyperedge_results: list[EpisodeHyperedgeExtractResult],
+    hyperedge_map: dict[str, EpisodeHyperedgeExtractResult],
+) -> None:
+    """Merge newly extracted episode hyperedges into the running hyperedge map."""
+    for result in episode_hyperedge_results:
+        if result.episode_hyperedge:
+            hyperedge_map[result.topic_id] = result
+
+
 async def extract_topics_for_episodes(
     episodes: list[Episode],
     llm_provider: LLMProvider,
@@ -437,7 +455,7 @@ async def extract_topics_for_episodes(
     if not episodes:
         return None, []
 
-    console.print("  [*] Using LLM-based topic matching (TopicExtractor)")
+    logger.info("  [*] Using LLM-based topic matching (TopicExtractor)")
     # Known limitation (ADR 0004, G1): paper §3.2.2 specifies a lexical+semantic pre-filter
     # (comparing v^E_cur against C^E) before LLM batch matching; this does O(n_topics) LLM
     # matching directly instead. Cost/efficiency gap only, not a correctness or ranking issue.
@@ -454,7 +472,7 @@ async def extract_topics_for_episodes(
     if len(episodes) >= 1:
         try:
             first_episode = episodes[0]
-            console.print("  [*] Creating initial topic for the first episode...")
+            logger.info("  [*] Creating initial topic for the first episode...")
 
             topic = await topic_extractor._extract_new_topic([first_episode])
 
@@ -464,12 +482,12 @@ async def extract_topics_for_episodes(
                     topic=topic, episodes=[first_episode]
                 )
                 hyperedge_map[topic.topic_id] = hyperedge_result
-                console.print(f"  [+] Created initial topic: {topic.title}")
+                logger.info(f"  [+] Created initial topic: {topic.title}")
             else:
                 raise RuntimeError("Topic creation for the first episode returned None")
 
         except Exception as e:
-            console.print(f"[red][!] Topic creation for the first episode failed: {e}[/red]")
+            logger.error(f"[!] Topic creation for the first episode failed: {e}")
             raise RuntimeError(f"Topic creation for the first episode failed: {e}") from e
 
     if len(episodes) == 1:
@@ -504,25 +522,22 @@ async def extract_topics_for_episodes(
                 )
 
                 if topic_result:
-                    for topic in topic_result.topics:
-                        topic_map[topic.topic_id] = topic
+                    _merge_topics_into_map(topic_result, topic_map)
 
                 if episode_hyperedge_results:
-                    for result in episode_hyperedge_results:
-                        if result.episode_hyperedge:
-                            hyperedge_map[result.topic_id] = result
+                    _merge_episode_hyperedges_into_map(episode_hyperedge_results, hyperedge_map)
 
                 success = True
 
             except Exception as e:
                 retry_count += 1
                 if retry_count < MAX_EXTRACTION_RETRIES:
-                    console.print(
-                        f"[yellow][!] Topic extraction failed (idx={idx}, retry {retry_count}/{MAX_EXTRACTION_RETRIES}): {e}[/yellow]"
+                    logger.warn(
+                        f"[!] Topic extraction failed (idx={idx}, retry {retry_count}/{MAX_EXTRACTION_RETRIES}): {e}"
                     )
                 else:
-                    console.print(
-                        f"[red][X] Topic extraction failed (idx={idx}), max retries reached: {e}[/red]"
+                    logger.error(
+                        f"[X] Topic extraction failed (idx={idx}), max retries reached: {e}"
                     )
                     break
 
@@ -576,8 +591,8 @@ async def extract_facts_for_topics(
         topic_episodes = [episode_map[mc_id] for mc_id in topic.episode_ids if mc_id in episode_map]
 
         if not topic_episodes:
-            console.print(
-                f"  [yellow][!] Topic {topic.topic_id} has no associated episodes, skipping[/yellow]"
+            logger.warn(
+                f"  [!] Topic {topic.topic_id} has no associated episodes, skipping"
             )
             continue
 
@@ -602,12 +617,12 @@ async def extract_facts_for_topics(
             except Exception as e:
                 retry_count += 1
                 if retry_count < MAX_EXTRACTION_RETRIES:
-                    console.print(
-                        f"[yellow][!] Topic {topic.topic_id} fact extraction failed (retry {retry_count}/{MAX_EXTRACTION_RETRIES}): {e}[/yellow]"
+                    logger.warn(
+                        f"[!] Topic {topic.topic_id} fact extraction failed (retry {retry_count}/{MAX_EXTRACTION_RETRIES}): {e}"
                     )
                 else:
-                    console.print(
-                        f"[red][X] Topic {topic.topic_id} fact extraction failed, max retries reached: {e}[/red]"
+                    logger.error(
+                        f"[X] Topic {topic.topic_id} fact extraction failed, max retries reached: {e}"
                     )
                     break
 
@@ -654,11 +669,11 @@ async def process_single_conversation(
     """
     try:
         output_file = save_dir / f"hypergraph_conv_{conv_id}.json"
-        console.print(f"  [dim]Conversation {conv_id}: checking path {output_file}[/dim]")
+        logger.debug(f"  Conversation {conv_id}: checking path {output_file}")
 
         if skip_existing and output_file.exists():
-            console.print(
-                f"  [cyan][√] Conversation {conv_id}: hypergraph already exists, skipping[/cyan]"
+            logger.info(
+                f"  [√] Conversation {conv_id}: hypergraph already exists, skipping"
             )
             if progress and conv_task_id is not None:
                 progress.update(
@@ -673,8 +688,8 @@ async def process_single_conversation(
                     hypergraph_dict = json.load(f)
                 return Hypergraph.from_dict(hypergraph_dict)
             except Exception as e:
-                console.print(
-                    f"  [yellow][!] Conversation {conv_id}: failed to load existing hypergraph: {e}, will reprocess[/yellow]"
+                logger.warn(
+                    f"  [!] Conversation {conv_id}: failed to load existing hypergraph: {e}, will reprocess"
                 )
 
         if progress and conv_task_id is not None:
@@ -686,10 +701,10 @@ async def process_single_conversation(
 
         # Step 1: Load Episodes
         episodes = load_episodes_from_json(str(episodes_file))
-        console.print(f"  [+] Conversation {conv_id}: loaded {len(episodes)} Episodes")
+        logger.info(f"  [+] Conversation {conv_id}: loaded {len(episodes)} Episodes")
 
         if not episodes:
-            console.print(f"  [yellow][!] Conversation {conv_id}: no Episodes, skipping[/yellow]")
+            logger.warn(f"  [!] Conversation {conv_id}: no Episodes, skipping")
             return None
 
         # Step 2: Extract topics (first)
@@ -703,30 +718,30 @@ async def process_single_conversation(
         if topics_dir and topics_dir.exists():
             topic_cache_file = topics_dir / f"topics_conv_{conv_id}.json"
             if topic_cache_file.exists():
-                console.print(f"  [cyan]✓ Found topic cache file: {topic_cache_file.name}[/cyan]")
+                logger.info(f"  ✓ Found topic cache file: {topic_cache_file.name}")
                 try:
                     cached_topics = load_topic_results(conv_id, topics_dir)
                     if cached_topics is not None:
-                        console.print("  [green]✓ Topic cache loaded successfully[/green]")
+                        logger.info("  ✓ Topic cache loaded successfully")
                 except Exception as e:
-                    console.print(
-                        f"  [yellow]⚠ Topic cache loading error: {e}, will re-extract[/yellow]"
+                    logger.warn(
+                        f"  ⚠ Topic cache loading error: {e}, will re-extract"
                     )
                     cached_topics = None
 
         if cached_topics is not None:
-            console.print(f"  [cyan][√] Conversation {conv_id}: using cached topic results[/cyan]")
+            logger.info(f"  [√] Conversation {conv_id}: using cached topic results")
             topic_result, episode_hyperedge_results = cached_topics
             num_topics = len(topic_result.topics) if topic_result else 0
-            console.print(f"  [cyan]   └─ Number of topics: {num_topics}[/cyan]")
+            logger.info(f"     └─ Number of topics: {num_topics}")
         else:
             if progress and conv_task_id is not None:
                 progress.update(
                     conv_task_id, status="extract topic", total=len(episodes) - 1, completed=0
                 )
 
-            console.print(
-                f"  [yellow]→ Conversation {conv_id}: starting topic extraction...[/yellow]"
+            logger.warn(
+                f"  → Conversation {conv_id}: starting topic extraction..."
             )
             try:
                 # Reset statistics, record accumulated values before topic extraction
@@ -744,17 +759,17 @@ async def process_single_conversation(
                 # Get token statistics for topic extraction
                 topic_token_stats = llm_provider.get_accumulated_stats()
                 if topic_token_stats:
-                    console.print(
-                        f"  [dim]   └─ Topic extraction Token: prompt={topic_token_stats['prompt_tokens']:,}, "
+                    logger.debug(
+                        f"     └─ Topic extraction Token: prompt={topic_token_stats['prompt_tokens']:,}, "
                         f"completion={topic_token_stats['completion_tokens']:,}, "
-                        f"total={topic_token_stats['total_tokens']:,}[/dim]"
+                        f"total={topic_token_stats['total_tokens']:,}"
                     )
 
                 num_topics = len(topic_result.topics) if topic_result else 0
-                console.print(f"  [+] Conversation {conv_id}: extracted {num_topics} topics")
+                logger.info(f"  [+] Conversation {conv_id}: extracted {num_topics} topics")
             except Exception as topic_extract_error:
-                console.print(
-                    f"[red][-] Conversation {conv_id}: topic extraction failed: {topic_extract_error}[/red]"
+                logger.error(
+                    f"[-] Conversation {conv_id}: topic extraction failed: {topic_extract_error}"
                 )
                 import traceback
 
@@ -763,7 +778,7 @@ async def process_single_conversation(
 
             if topics_dir:
                 save_topic_results(conv_id, topic_result, episode_hyperedge_results, topics_dir)
-                console.print(f"  [+] Conversation {conv_id}: saved topic results to topics/")
+                logger.info(f"  [+] Conversation {conv_id}: saved topic results to topics/")
 
         # Step 3: Extract facts based on topics (second)
         if progress and conv_task_id is not None:
@@ -776,27 +791,27 @@ async def process_single_conversation(
         if facts_dir and facts_dir.exists():
             fact_cache_file = facts_dir / f"facts_conv_{conv_id}.json"
             if fact_cache_file.exists():
-                console.print(f"  [cyan]✓ Found fact cache file: {fact_cache_file.name}[/cyan]")
+                logger.info(f"  ✓ Found fact cache file: {fact_cache_file.name}")
                 try:
                     cached_facts = load_fact_results(conv_id, facts_dir)
                     if cached_facts is not None:
-                        console.print("  [green]✓ Fact cache loaded successfully[/green]")
+                        logger.info("  ✓ Fact cache loaded successfully")
                 except Exception as e:
-                    console.print(
-                        f"  [yellow]⚠ Fact cache loading error: {e}, will re-extract[/yellow]"
+                    logger.warn(
+                        f"  ⚠ Fact cache loading error: {e}, will re-extract"
                     )
                     cached_facts = None
 
         if cached_facts is not None:
-            console.print(f"  [cyan][√] Conversation {conv_id}: using cached fact results[/cyan]")
+            logger.info(f"  [√] Conversation {conv_id}: using cached fact results")
             fact_results, fact_hyperedge_results = cached_facts
         else:
             # Get topic list
             topics = topic_result.topics if topic_result else []
 
             if not topics:
-                console.print(
-                    f"  [yellow][!] Conversation {conv_id}: no topics, skipping fact extraction[/yellow]"
+                logger.warn(
+                    f"  [!] Conversation {conv_id}: no topics, skipping fact extraction"
                 )
                 fact_results = []
                 fact_hyperedge_results = []
@@ -806,8 +821,8 @@ async def process_single_conversation(
                         conv_task_id, status="extract fact", total=len(topics), completed=0
                     )
 
-                console.print(
-                    f"  [yellow]→ Conversation {conv_id}: extracting facts based on {len(topics)} topics...[/yellow]"
+                logger.warn(
+                    f"  → Conversation {conv_id}: extracting facts based on {len(topics)} topics..."
                 )
 
                 # Reset statistics, record accumulated values before fact extraction
@@ -824,26 +839,26 @@ async def process_single_conversation(
                 # Get token statistics for fact extraction
                 fact_token_stats = llm_provider.get_accumulated_stats()
                 if fact_token_stats:
-                    console.print(
-                        f"  [dim]   └─ Fact extraction Token: prompt={fact_token_stats['prompt_tokens']:,}, "
+                    logger.debug(
+                        f"     └─ Fact extraction Token: prompt={fact_token_stats['prompt_tokens']:,}, "
                         f"completion={fact_token_stats['completion_tokens']:,}, "
-                        f"total={fact_token_stats['total_tokens']:,}[/dim]"
+                        f"total={fact_token_stats['total_tokens']:,}"
                     )
 
                 # Count facts
                 total_facts = sum(len(r.facts) for r in fact_results)
                 if total_facts > 0:
-                    console.print(f"  [+] Conversation {conv_id}: extracted {total_facts} facts")
+                    logger.info(f"  [+] Conversation {conv_id}: extracted {total_facts} facts")
                 else:
-                    console.print(
-                        f"  [red][-] Conversation {conv_id}: fact extraction returned 0 facts[/red]"
+                    logger.error(
+                        f"  [-] Conversation {conv_id}: fact extraction returned 0 facts"
                     )
                     if progress and conv_task_id is not None:
                         progress.update(conv_task_id, status="[yellow]facts=0[/yellow]")
 
             if facts_dir:
                 save_fact_results(conv_id, fact_results, fact_hyperedge_results, facts_dir)
-                console.print(f"  [+] Conversation {conv_id}: saved fact results to facts/")
+                logger.info(f"  [+] Conversation {conv_id}: saved fact results to facts/")
 
         # Step 4: Build hypergraph
         if progress and conv_task_id is not None:
@@ -859,7 +874,7 @@ async def process_single_conversation(
         )
 
         stats = hypergraph.get_stats()
-        console.print(f"  [+] Conversation {conv_id}: built hypergraph - {stats}")
+        logger.info(f"  [+] Conversation {conv_id}: built hypergraph - {stats}")
 
         # Step 5: Save hypergraph
         if progress and conv_task_id is not None:
@@ -870,7 +885,7 @@ async def process_single_conversation(
         with open(output_file, "w", encoding="utf-8") as f:
             json.dump(hypergraph_dict, f, ensure_ascii=False, indent=2)
 
-        console.print(f"  [+] Conversation {conv_id}: saved hypergraph to {output_file.name}")
+        logger.info(f"  [+] Conversation {conv_id}: saved hypergraph to {output_file.name}")
 
         # Step 6: Save token statistics (if available)
         if topic_token_stats or fact_token_stats:
@@ -885,8 +900,8 @@ async def process_single_conversation(
                 fact_token_stats or {}
             ).get("completion_tokens", 0)
             total_tokens = total_prompt + total_completion
-            console.print(
-                f"  [dim]   └─ Total Token: prompt={total_prompt:,}, completion={total_completion:,}, total={total_tokens:,}[/dim]"
+            logger.debug(
+                f"     └─ Total Token: prompt={total_prompt:,}, completion={total_completion:,}, total={total_tokens:,}"
             )
 
         if progress and conv_task_id is not None:
@@ -899,7 +914,7 @@ async def process_single_conversation(
         return hypergraph
 
     except Exception as e:
-        console.print(f"[red][-] Conversation {conv_id} processing failed: {e}[/red]")
+        logger.error(f"[-] Conversation {conv_id} processing failed: {e}")
         if progress and conv_task_id is not None:
             progress.update(conv_task_id, status="[red]failed[/red]")
         import traceback
@@ -944,13 +959,32 @@ async def process_conversation_with_semaphore(
         return (conv_id, hypergraph)
 
 
+def _accumulate_token_stats_for_conversation(
+    token_stats: dict, total_token_summary: dict
+) -> None:
+    """Add one conversation's per-stage token usage into the running summary totals."""
+    for stage in ["topic_extraction", "fact_extraction"]:
+        if not token_stats.get(stage):
+            continue
+        for key in ["prompt_tokens", "completion_tokens", "total_tokens", "call_count"]:
+            total_token_summary[stage][key] += token_stats[stage].get(key, 0)
+            total_token_summary["total"][key] += token_stats[stage].get(key, 0)
+        # Accumulate total_duration
+        total_token_summary[stage]["total_duration"] += token_stats[stage].get(
+            "total_duration", 0.0
+        )
+        total_token_summary["total"]["total_duration"] += token_stats[stage].get(
+            "total_duration", 0.0
+        )
+
+
 async def main():
     """Main function: batch process hypergraph extraction for all conversations"""
     config = ExperimentConfig()
 
-    console.print("\n[bold cyan]" + "=" * 80 + "[/bold cyan]")
-    console.print("[bold cyan]Stage 2: Hypergraph Extraction[/bold cyan]")
-    console.print("[bold cyan]" + "=" * 80 + "[/bold cyan]\n")
+    logger.info("\n" + "=" * 80 + "")
+    logger.info("Stage 2: Hypergraph Extraction")
+    logger.info("" + "=" * 80 + "\n")
 
     # Configure topic extractor type
     extractor_type = TopicExtractorType.RETRIEVAL
@@ -972,12 +1006,12 @@ async def main():
     max_concurrent_tasks = 10
     skip_existing = True
 
-    console.print(f"[bold]Experiment name:[/bold] {config.experiment_name}")
-    console.print(f"[bold]Topic extractor type:[/bold] {extractor_type}")
-    console.print(f"[bold]Number of conversations:[/bold] {config.num_conv}")
-    console.print(f"[bold]Concurrency:[/bold] {max_concurrent_tasks}")
-    console.print(f"[bold]Skip existing:[/bold] {'Yes' if skip_existing else 'No'}")
-    console.print("[bold]Pipeline:[/bold] episode → topic → fact → hypergraph\n")
+    logger.info(f"Experiment name: {config.experiment_name}")
+    logger.info(f"Topic extractor type: {extractor_type}")
+    logger.info(f"Number of conversations: {config.num_conv}")
+    logger.info(f"Concurrency: {max_concurrent_tasks}")
+    logger.info(f"Skip existing: {'Yes' if skip_existing else 'No'}")
+    logger.info("Pipeline: episode → topic → fact → hypergraph\n")
 
     # Initialize LLM Provider (with statistics enabled)
     llm_config = config.llm_config[config.llm_service].copy()
@@ -995,23 +1029,23 @@ async def main():
             embedding_provider = EmbeddingProvider(
                 base_url=embedding_config["base_url"], model_name=embedding_config["model_name"]
             )
-            console.print("[green][OK][/green] Embedding Provider initialized successfully\n")
+            logger.info("[OK] Embedding Provider initialized successfully\n")
         except Exception as e:
-            console.print(f"[red][X] Failed to initialize Embedding Provider: {e}[/red]")
-            console.print("[yellow][!] Falling back to LLM version[/yellow]\n")
+            logger.error(f"[X] Failed to initialize Embedding Provider: {e}")
+            logger.warn("[!] Falling back to LLM version\n")
             extractor_type = TopicExtractorType.LLM
 
     # Display final configuration
-    console.print("[bold cyan]" + "=" * 80 + "[/bold cyan]")
-    console.print("[bold cyan]Final Configuration[/bold cyan]")
-    console.print("[bold cyan]" + "=" * 80 + "[/bold cyan]")
-    console.print(f"[bold]Topic extractor type:[/bold] {extractor_type}")
-    console.print(f"[bold]Episode directory:[/bold] {episodes_dir}")
-    console.print(f"[bold]Hypergraph save directory:[/bold] {hypergraph_dir}")
-    console.print(f"[bold]Topic cache directory:[/bold] {topics_dir}")
-    console.print(f"[bold]Fact cache directory:[/bold] {facts_dir}")
-    console.print(f"[bold]Token statistics directory:[/bold] {token_stats_dir}")
-    console.print("[bold cyan]" + "=" * 80 + "[/bold cyan]\n")
+    logger.info("" + "=" * 80 + "")
+    logger.info("Final Configuration")
+    logger.info("" + "=" * 80 + "")
+    logger.info(f"Topic extractor type: {extractor_type}")
+    logger.info(f"Episode directory: {episodes_dir}")
+    logger.info(f"Hypergraph save directory: {hypergraph_dir}")
+    logger.info(f"Topic cache directory: {topics_dir}")
+    logger.info(f"Fact cache directory: {facts_dir}")
+    logger.info(f"Token statistics directory: {token_stats_dir}")
+    logger.info("" + "=" * 80 + "\n")
 
     # Collect all conversation files
     conv_files = []
@@ -1020,13 +1054,13 @@ async def main():
         if episode_file.exists():
             conv_files.append((str(i), episode_file))
         else:
-            console.print(f"[yellow][!] File not found: {episode_file}[/yellow]")
+            logger.warn(f"[!] File not found: {episode_file}")
 
     if not conv_files:
-        console.print("[red][-] No Episode files found[/red]")
+        logger.error("[-] No Episode files found")
         return
 
-    console.print(f"[green][OK][/green] Found {len(conv_files)} conversation files\n")
+    logger.info(f"[OK] Found {len(conv_files)} conversation files\n")
 
     # Create semaphore
     semaphore = asyncio.Semaphore(max_concurrent_tasks)
@@ -1077,7 +1111,7 @@ async def main():
         for i, result in enumerate(results):
             if isinstance(result, Exception):
                 conv_id = tasks[i][0]
-                console.print(f"[red][-] Conversation {conv_id} processing error: {result}[/red]")
+                logger.error(f"[-] Conversation {conv_id} processing error: {result}")
                 processed_results.append((conv_id, None))
             else:
                 processed_results.append(result)
@@ -1115,50 +1149,39 @@ async def main():
     for conv_id, _ in processed_results:
         token_stats = load_token_stats(conv_id, token_stats_dir)
         if token_stats:
-            for stage in ["topic_extraction", "fact_extraction"]:
-                if token_stats.get(stage):
-                    for key in ["prompt_tokens", "completion_tokens", "total_tokens", "call_count"]:
-                        total_token_summary[stage][key] += token_stats[stage].get(key, 0)
-                        total_token_summary["total"][key] += token_stats[stage].get(key, 0)
-                    # Accumulate total_duration
-                    total_token_summary[stage]["total_duration"] += token_stats[stage].get(
-                        "total_duration", 0.0
-                    )
-                    total_token_summary["total"]["total_duration"] += token_stats[stage].get(
-                        "total_duration", 0.0
-                    )
+            _accumulate_token_stats_for_conversation(token_stats, total_token_summary)
 
-    console.print("\n[bold cyan]" + "=" * 80 + "[/bold cyan]")
-    console.print("[bold cyan]Processing Complete[/bold cyan]")
-    console.print("[bold cyan]" + "=" * 80 + "[/bold cyan]\n")
-    console.print(
-        f"[bold green][OK] Succeeded:[/bold green] {successful}/{len(processed_results)} conversations"
+    logger.info("\n" + "=" * 80 + "")
+    logger.info("Processing Complete")
+    logger.info("" + "=" * 80 + "\n")
+    logger.info(
+        f"[OK] Succeeded: {successful}/{len(processed_results)} conversations"
     )
     if failed > 0:
-        console.print(
-            f"[bold red][X] Failed:[/bold red] {failed}/{len(processed_results)} conversations"
+        logger.error(
+            f"[X] Failed: {failed}/{len(processed_results)} conversations"
         )
 
     # Print Token statistics summary
     if total_token_summary["total"]["total_tokens"] > 0:
-        console.print("\n[bold yellow]Token Usage Summary:[/bold yellow]")
-        console.print(
+        logger.info("\nToken Usage Summary:")
+        logger.info(
             f"  Topic extraction: prompt={total_token_summary['topic_extraction']['prompt_tokens']:,}, "
             f"completion={total_token_summary['topic_extraction']['completion_tokens']:,}, "
             f"total={total_token_summary['topic_extraction']['total_tokens']:,}, "
             f"calls={total_token_summary['topic_extraction']['call_count']}"
         )
-        console.print(
+        logger.info(
             f"  Fact extraction: prompt={total_token_summary['fact_extraction']['prompt_tokens']:,}, "
             f"completion={total_token_summary['fact_extraction']['completion_tokens']:,}, "
             f"total={total_token_summary['fact_extraction']['total_tokens']:,}, "
             f"calls={total_token_summary['fact_extraction']['call_count']}"
         )
-        console.print(
-            f"  [bold]Total: prompt={total_token_summary['total']['prompt_tokens']:,}, "
+        logger.info(
+            f"  Total: prompt={total_token_summary['total']['prompt_tokens']:,}, "
             f"completion={total_token_summary['total']['completion_tokens']:,}, "
             f"total={total_token_summary['total']['total_tokens']:,}, "
-            f"calls={total_token_summary['total']['call_count']}[/bold]"
+            f"calls={total_token_summary['total']['call_count']}"
         )
 
         # Save summary statistics
@@ -1176,9 +1199,9 @@ async def main():
                 ensure_ascii=False,
                 indent=2,
             )
-        console.print(f"\n[dim]Token statistics summary saved to: {summary_file}[/dim]")
+        logger.debug(f"\nToken statistics summary saved to: {summary_file}")
 
-    console.print(f"\n[bold]Hypergraphs saved at:[/bold] {hypergraph_dir}\n")
+    logger.info(f"\nHypergraphs saved at: {hypergraph_dir}\n")
 
     if failed > 0:
         sys.exit(1)

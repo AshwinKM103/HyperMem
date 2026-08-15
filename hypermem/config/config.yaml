@@ -1,49 +1,55 @@
-# HyperMem Phase 1 experiment-runner configuration (Hydra root config).
-#
-# Usage:
-#   python hypermem/main/train.py experiment=ablation1 stage3.rerank_type=ada
-#   python hypermem/main/train.py experiment=baseline --dry-run
-#
-# `stage3` (etc.) values are only forwarded to the HYPERMEM_* environment variables that
-# hypermem/config.py actually reads (see PipelineRunner._build_stage_env); fields config.py
-# hardcodes rather than reading from the environment compose here for bookkeeping/checkpoint
-# metadata but do not change stage-script behavior without a corresponding config.py env hook.
 defaults:
-  - experiment: baseline
+  - hypermem_schema
   - _self_
+
+# ==================== Experiment Configuration ====================
+experiment:
+  name: baseline
+  description: Default HyperMem Phase 1 configuration; no ablations applied.
+
+# Use 'experiment_variant' to select experiment type:
+#   baseline: default configuration
+#   ablation1: for reranking-strategy comparisons (e.g., stage3.rerank_type=ada)
+experiment_variant: baseline
 
 dry_run: false
 
-experiment_name: ${experiment.name}
-
+# ==================== Paths ====================
 paths:
   project_root: ${hydra:runtime.cwd}
   results_dir: ${paths.project_root}/results
   data_dir: ${paths.project_root}/data
 
+# ==================== Logging Configuration ====================
 logging:
   level: INFO
-  log_dir: ${paths.results_dir}/${experiment_name}/logs
+  json_format: false
+  log_dir: ${paths.results_dir}/${experiment.name}/logs
   log_file: train.log
+  wandb_enabled: false
+  wandb_project: hypermem
+  wandb_entity: null
 
-wandb:
-  enabled: false
-  project: hypermem
-  entity: null
-  mode: online
+# ==================== LLM Provider Configuration ====================
+llm_provider:
+  provider: openai
+  model: gpt-4.1-mini-2025-04-14
+  base_url: https://openrouter.ai/api/v1
+  api_key_env: OPENROUTER_API_KEY
+  temperature: 0.0
+  max_tokens: 16384
+  max_retries: 10
 
-# Per-stage toggles consumed by PipelineRunner.enabled_stages().
+# ==================== Pipeline Stage Toggles ====================
 stages:
-  stage1: true
-  stage2: true
-  stage3: true
-  stage4: true
-  stage5: true
-  stage6: true
+  stage1_memory_extraction: true
+  stage2_hypergraph_extraction: true
+  stage3_hypergraph_index: true
+  stage4_hypergraph_retrieval: true
+  stage5_response: true
+  stage6_eval: true
 
-stage1: {}
-stage2: {}
-
+# ==================== Stage 3: Retrieval & Indexing ====================
 stage3:
   rerank_type: fix
   bm25_indexing_mode: pooled
@@ -54,14 +60,11 @@ stage3:
   episode_top_k: 10
   fact_top_k: 30
 
-stage4: {}
-stage5: {}
-stage6: {}
-
+# ==================== Evaluation Configuration ====================
 eval:
-  checkpoint_dir: ${paths.results_dir}/${experiment_name}/.checkpoints
+  checkpoint_dir: ${paths.results_dir}/${experiment.name}/.checkpoints
   test_set_path: ${paths.data_dir}/locomo10.json
-  eval_name: ${experiment_name}_eval
+  eval_name: ${experiment.name}_eval
   eval_stage3: true
   eval_stage4: true
   eval_stage5: true

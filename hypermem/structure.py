@@ -16,6 +16,9 @@ import numpy as np
 from pydantic import BaseModel, Field
 
 from .types import Episode, Fact, RawDataType, Topic
+from .utils.logger import StructuredLogger
+
+logger = StructuredLogger(__name__)
 
 # ==================== Role Type Enumerations ====================
 
@@ -725,34 +728,34 @@ class HypergraphEmbedding(BaseModel):
     
     
 def _print_hypergraph(hypergraph: Hypergraph) -> None:
-    print("  L1 Layer - Fact Layer:")
-    print("    Fact Nodes:")
+    logger.info("  L1 Layer - Fact Layer:")
+    logger.info("    Fact Nodes:")
     for fact_id, fact_data in hypergraph.facts.items():
-        print(f"      {fact_id}: {fact_data}")
-    print("    Fact Hyperedges:")
+        logger.info(f"      {fact_id}: {fact_data}")
+    logger.info("    Fact Hyperedges:")
     for hyperedge_id, hyperedge_data in hypergraph.fact_hyperedges.items():
-        print(f"      {hyperedge_id}: {hyperedge_data}")
+        logger.info(f"      {hyperedge_id}: {hyperedge_data}")
     
-    print("  L2 Layer - Episode Layer:")
-    print("    Episode Nodes:")
+    logger.info("  L2 Layer - Episode Layer:")
+    logger.info("    Episode Nodes:")
     for episode_id, episode_data in hypergraph.episodes.items():
-        print(f"      {episode_id}: {episode_data}")
-    print("    Episode Hyperedges:")
+        logger.info(f"      {episode_id}: {episode_data}")
+    logger.info("    Episode Hyperedges:")
     for episode_hyperedge_id, episode_hyperedge_data in hypergraph.episode_hyperedges.items():
-        print(f"      {episode_hyperedge_id}: {episode_hyperedge_data}")
+        logger.info(f"      {episode_hyperedge_id}: {episode_hyperedge_data}")
     
-    print("  L3 Layer - Topic Layer:")
-    print("    Topic Nodes:")
+    logger.info("  L3 Layer - Topic Layer:")
+    logger.info("    Topic Nodes:")
     for topic_id, topic_data in hypergraph.topics.items():
-        print(f"      {topic_id}: {topic_data}")
+        logger.info(f"      {topic_id}: {topic_data}")
 
 
 def _test() -> None:
-    print("=== Testing Hypergraph Basic Functionality ===")
+    logger.info("=== Testing Hypergraph Basic Functionality ===")
     
     hypergraph = Hypergraph()
     
-    print("\n1. Adding nodes and hyperedges...")
+    logger.info("\n1. Adding nodes and hyperedges...")
     
     # Add fact node
     hypergraph.add_node("fact", "fact_1", 
@@ -798,57 +801,57 @@ def _test() -> None:
                        user_id_list=["user_1"],
                        episode_hyperedge_id="eh_1")
     
-    print("Added 1 fact node, 1 fact hyperedge, 1 episode node, 1 episode hyperedge, 1 topic node")
-    print(f"Statistics: {hypergraph.get_stats()}")
-    print("Complete hypergraph after addition:")
+    logger.info("Added 1 fact node, 1 fact hyperedge, 1 episode node, 1 episode hyperedge, 1 topic node")
+    logger.info(f"Statistics: {hypergraph.get_stats()}")
+    logger.info("Complete hypergraph after addition:")
     _print_hypergraph(hypergraph)
     
-    print("\n2. Verifying adjacency lists...")
+    logger.info("\n2. Verifying adjacency lists...")
     
     fact_1_data = hypergraph.get_node("fact", "fact_1")
-    print(f"Fact 1 hyperedge adjacency: {fact_1_data.get('hyperedge', {})}")
-    print(f"Fact 1 text: {hypergraph.facts['fact_1'].to_text()}")
+    logger.info(f"Fact 1 hyperedge adjacency: {fact_1_data.get('hyperedge', {})}")
+    logger.info(f"Fact 1 text: {hypergraph.facts['fact_1'].to_text()}")
     
     fh_1_data = hypergraph.get_hyperedge("fact", "fh_1")
-    print(f"Fact hyperedge 1 relation: {fh_1_data.get('relation', {})}")
+    logger.info(f"Fact hyperedge 1 relation: {fh_1_data.get('relation', {})}")
     
     episode_1_data = hypergraph.get_node("episode", "episode_1")
-    print(f"Episode 1 hyperedge adjacency: {episode_1_data.get('hyperedge', {})}")
+    logger.info(f"Episode 1 hyperedge adjacency: {episode_1_data.get('hyperedge', {})}")
     
-    print("\n3. Testing degrees...")
-    print(f"Fact 1 degree: {hypergraph.get_node_degree('fact', 'fact_1')}")
-    print(f"Episode 1 degree: {hypergraph.get_node_degree('episode', 'episode_1')}")
-    print(f"Topic 1 degree: {hypergraph.get_node_degree('topic', 'topic_1')}")
-    print(f"Fact hyperedge 1 degree: {hypergraph.get_hyperedge_degree('fact', 'fh_1')}")
-    print(f"Episode hyperedge 1 degree: {hypergraph.get_hyperedge_degree('episode', 'eh_1')}")
+    logger.info("\n3. Testing degrees...")
+    logger.info(f"Fact 1 degree: {hypergraph.get_node_degree('fact', 'fact_1')}")
+    logger.info(f"Episode 1 degree: {hypergraph.get_node_degree('episode', 'episode_1')}")
+    logger.info(f"Topic 1 degree: {hypergraph.get_node_degree('topic', 'topic_1')}")
+    logger.info(f"Fact hyperedge 1 degree: {hypergraph.get_hyperedge_degree('fact', 'fh_1')}")
+    logger.info(f"Episode hyperedge 1 degree: {hypergraph.get_hyperedge_degree('episode', 'eh_1')}")
     
-    print("\n4. Validating bidirectional links...")
+    logger.info("\n4. Validating bidirectional links...")
     validation_errors = hypergraph.validate_bidirectional_links()
     if validation_errors:
-        print("Found bidirectional link errors:")
+        logger.error("Found bidirectional link errors:")
         for error_type, error_list in validation_errors.items():
-            print(f"  {error_type}:")
+            logger.error(f"  {error_type}:")
             for error in error_list:
-                print(f"    - {error}")
+                logger.error(f"    - {error}")
     else:
-        print("✓ All bidirectional links validation passed")
+        logger.info("✓ All bidirectional links validation passed")
     
-    print("\n5. Testing error detection (intentionally breaking a bidirectional link)...")
+    logger.error("\n5. Testing error detection (intentionally breaking a bidirectional link)...")
     hypergraph.facts["fact_1"].hyperedge["non_existent_hyperedge"] = "test_role"
     
     validation_errors = hypergraph.validate_bidirectional_links()
     if validation_errors:
-        print("✓ Successfully detected bidirectional link errors:")
+        logger.error("✓ Successfully detected bidirectional link errors:")
         for error_type, error_list in validation_errors.items():
-            print(f"  {error_type}:")
+            logger.error(f"  {error_type}:")
             for error in error_list:
-                print(f"    - {error}")
+                logger.error(f"    - {error}")
     else:
-        print("✗ Failed to detect bidirectional link errors")
+        logger.error("✗ Failed to detect bidirectional link errors")
     
     hypergraph.facts["fact_1"].hyperedge.pop("non_existent_hyperedge", None)
     
-    print("\n6. Testing role and weight functionality...")
+    logger.info("\n6. Testing role and weight functionality...")
     
     hypergraph.add_node("fact", "fact_2", 
                        content="John started working in 2020",
@@ -884,18 +887,18 @@ def _test() -> None:
     
     fh_2 = hypergraph.fact_hyperedges.get("fh_2")
     if fh_2:
-        print("\nFact Hyperedge fh_2:")
-        print(f"  All relations: {fh_2.relation}")
-        print(f"  All weights: {fh_2.weights}")
+        logger.info("\nFact Hyperedge fh_2:")
+        logger.info(f"  All relations: {fh_2.relation}")
+        logger.info(f"  All weights: {fh_2.weights}")
         
         core_facts = [fid for fid, role in fh_2.relation.items() if role == "core"]
-        print(f"  Core facts: {core_facts}")
+        logger.info(f"  Core facts: {core_facts}")
         
         if fh_2.weights:
             sorted_facts = sorted(fh_2.weights.items(), key=lambda x: x[1], reverse=True)
-            print(f"  Facts by importance: {sorted_facts}")
+            logger.info(f"  Facts by importance: {sorted_facts}")
     
-    print("\n=== Test Completed Successfully! ===")
+    logger.info("\n=== Test Completed Successfully! ===")
 
 
 if __name__ == "__main__":

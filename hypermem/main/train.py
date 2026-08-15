@@ -20,8 +20,6 @@ from pathlib import Path
 import hydra
 from omegaconf import DictConfig
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
-
 from hypermem.pipeline.experiment_context import experiment_run
 from hypermem.pipeline.logging_utils import configure_logging
 from hypermem.pipeline.runner import PipelineRunner, PipelineStageError

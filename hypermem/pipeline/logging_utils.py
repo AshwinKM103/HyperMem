@@ -27,8 +27,7 @@ def configure_logging(cfg: DictConfig) -> None:
 
     Args:
         cfg: OmegaConf DictConfig with .logging.level (e.g. "DEBUG", "INFO") and
-            .logging.log_dir (path to write logs/). Expected to have defaults
-            from hypermem/config/defaults/logging.yaml if not overridden.
+            .logging.log_dir (path to write logs/). Composed from config.yaml.
 
     Behavior:
         - Sets root logger level to cfg.logging.level (default "INFO")

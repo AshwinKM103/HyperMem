@@ -1,7 +1,9 @@
-"""
-LLM Provider Protocol for memory layer.
+"""Structural typing contract for the memory layer's LLM backends.
 
-This module defines the abstract interface that all LLM providers must implement.
+Defines `LLMProvider`, the `typing.Protocol` every concrete provider must satisfy, and
+`LLMError`, the exception type providers raise on failure. Nothing here executes; see
+`openai_provider.py` for the OpenRouter-backed implementation and `llm_provider.py` for the
+factory that selects one.
 """
 
 from __future__ import annotations
@@ -10,11 +12,12 @@ from typing import Any, Protocol
 
 
 class LLMProvider(Protocol):
-    """
-    Protocol for LLM providers used in text generation.
+    """Interface every LLM provider used for text generation must satisfy.
 
-    All concrete LLM provider implementations must implement this interface
-    to be compatible with the memory layer's requirements.
+    Structural, not nominal: a class conforms by defining `generate`, `test_connection` and
+    `__repr__` with compatible signatures, without inheriting from this Protocol. Any extra
+    parameters an implementation adds must be keyword-only so its `generate` stays
+    substitutable for this one.
     """
 
     async def generate(
@@ -29,13 +32,18 @@ class LLMProvider(Protocol):
 
         Args:
             prompt: Input prompt text
-            temperature: Optional temperature override for this request
+            temperature: Optional temperature override for this request; falls back to the
+                provider's configured default when None
+            extra_body: Optional provider-specific request body fields, merged into the
+                outgoing payload. Implementations may ignore fields they do not recognise
+            response_format: Optional output format constraint, e.g. a JSON schema or
+                `{"type": "json_object"}`, passed through to the backend API
 
         Returns:
             Generated response text
 
         Raises:
-            Exception: If generation fails
+            LLMError: If generation fails
         """
         ...
 

@@ -10,7 +10,6 @@ raw conversations → boundary detection → episode memory generation → save
 
 import asyncio
 import json
-import sys
 import time
 import uuid
 from datetime import datetime, timedelta
@@ -28,8 +27,6 @@ from rich.progress import (
     TimeRemainingColumn,
 )
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
-
 from hypermem.config import ExperimentConfig
 from hypermem.extractors.conv_episode_extractor import (
     ConvEpisodeExtractor,
@@ -43,8 +40,10 @@ from hypermem.utils.datetime_utils import (
     get_now_with_timezone,
     to_iso_format,
 )
+from hypermem.utils.logger import StructuredLogger
 
 console = Console()
+logger = StructuredLogger(__name__)
 
 
 # ==================== Data Loading ====================
@@ -54,6 +53,53 @@ def parse_locomo_timestamp(timestamp_str: str) -> datetime:
     """Parse LoCoMo timestamp format (e.g. '3:00 PM on 14 March, 2024') to datetime."""
     timestamp_str = timestamp_str.replace("\\s+", " ").strip()
     return datetime.strptime(timestamp_str, "%I:%M %p on %d %B, %Y")
+
+
+def _build_message_from_locomo_entry(
+    msg: dict,
+    msg_index: int,
+    session_key: str,
+    session_time: datetime,
+    conversation: dict,
+    speaker_name_to_id: dict[str, str],
+    con_id: int,
+) -> dict:
+    """
+    Build a single normalized message dict from one raw LoCoMo session entry.
+
+    Computes the message timestamp, assigns a stable speaker id, folds any
+    image caption into the content, and copies over optional fields.
+    """
+    session_time_key = f"{session_key}_date_time"
+    msg_timestamp = session_time + timedelta(seconds=msg_index * 30)
+    iso_timestamp = to_iso_format(msg_timestamp)
+
+    speaker_name = msg["speaker"]
+    if speaker_name not in speaker_name_to_id:
+        speaker_name_to_id[speaker_name] = (
+            f"{speaker_name.lower().replace(' ', '_')}_{con_id}"
+        )
+
+    content = msg["text"]
+    if msg.get("img_url"):
+        blip_caption = msg.get("blip_caption", "an image")
+        content = f"[{speaker_name} shared an image: {blip_caption}] {content}"
+
+    message = {
+        "speaker_id": speaker_name_to_id[speaker_name],
+        "user_name": speaker_name,
+        "speaker_name": speaker_name,
+        "content": content,
+        "timestamp": iso_timestamp,
+        "original_timestamp": conversation[session_time_key],
+        "dia_id": msg["dia_id"],
+        "session": session_key,
+    }
+    for optional_field in ["img_url", "blip_caption", "query"]:
+        if optional_field in msg:
+            message[optional_field] = msg[optional_field]
+
+    return message
 
 
 def load_locomo_raw_data(locomo_data_path: str) -> dict[str, list]:
@@ -68,7 +114,7 @@ def load_locomo_raw_data(locomo_data_path: str) -> dict[str, list]:
 
     raw_data_dict = {}
     conversations = [data[i]["conversation"] for i in range(len(data))]
-    print(f"   [INFO] Found {len(conversations)} conversations")
+    logger.info(f"   [INFO] Found {len(conversations)} conversations")
 
     for con_id, conversation in enumerate(conversations):
         messages = []
@@ -80,8 +126,8 @@ def load_locomo_raw_data(locomo_data_path: str) -> dict[str, list]:
             ]
         )
 
-        print(f"   [INFO] Found {len(session_keys)} sessions")
-        print(
+        logger.info(f"   [INFO] Found {len(session_keys)} sessions")
+        logger.info(
             f"   [INFO] Speakers: {conversation.get('speaker_a', 'Unknown')} & {conversation.get('speaker_b', 'Unknown')}"
         )
 
@@ -94,37 +140,19 @@ def load_locomo_raw_data(locomo_data_path: str) -> dict[str, list]:
                 session_time = parse_locomo_timestamp(conversation[session_time_key])
 
                 for i, msg in enumerate(session_messages):
-                    msg_timestamp = session_time + timedelta(seconds=i * 30)
-                    iso_timestamp = to_iso_format(msg_timestamp)
-
-                    speaker_name = msg["speaker"]
-                    if speaker_name not in speaker_name_to_id:
-                        speaker_name_to_id[speaker_name] = (
-                            f"{speaker_name.lower().replace(' ', '_')}_{con_id}"
-                        )
-
-                    content = msg["text"]
-                    if msg.get("img_url"):
-                        blip_caption = msg.get("blip_caption", "an image")
-                        content = f"[{speaker_name} shared an image: {blip_caption}] {content}"
-
-                    message = {
-                        "speaker_id": speaker_name_to_id[speaker_name],
-                        "user_name": speaker_name,
-                        "speaker_name": speaker_name,
-                        "content": content,
-                        "timestamp": iso_timestamp,
-                        "original_timestamp": conversation[session_time_key],
-                        "dia_id": msg["dia_id"],
-                        "session": session_key,
-                    }
-                    for optional_field in ["img_url", "blip_caption", "query"]:
-                        if optional_field in msg:
-                            message[optional_field] = msg[optional_field]
+                    message = _build_message_from_locomo_entry(
+                        msg,
+                        i,
+                        session_key,
+                        session_time,
+                        conversation,
+                        speaker_name_to_id,
+                        con_id,
+                    )
                     messages.append(message)
 
         raw_data_dict[str(con_id)] = messages
-        print(f"   [SUCCESS] Converted {len(messages)} messages from {len(session_keys)} sessions")
+        logger.info(f"   [SUCCESS] Converted {len(messages)} messages from {len(session_keys)} sessions")
 
     return raw_data_dict
 
@@ -187,8 +215,8 @@ async def episode_extraction_from_conversation(
                 result = await episode_extractor.extract_episode(request)
                 break
             except Exception as e:
-                console.print(
-                    f"  [yellow][!] Conv-{conv_id} msg {idx}: retry {i + 1}/5: {e}[/yellow]"
+                logger.warn(
+                    f"  [!] Conv-{conv_id} msg {idx}: retry {i + 1}/5: {e}"
                 )
                 if i == 4:
                     raise RuntimeError("Episode extraction failed after 5 retries")
@@ -203,6 +231,11 @@ async def episode_extraction_from_conversation(
             # retry path); both currently buffer identically, but the signal is now preserved
             # for extraction-stats fidelity rather than being discarded at this call site.
             if not should_wait:
+                # Deliberately using console.print (not logger) here: this line is asserted on
+                # via capsys in tests/test_stage1_should_wait.py, which requires stdout captured
+                # by pytest at call time. StructuredLogger's StreamHandler binds sys.stdout at
+                # handler-construction time, which predates pytest's capsys redirection and would
+                # break that assertion.
                 console.print(
                     f"  [yellow][!] Conv-{conv_id} msg {idx}: episode_result is None with "
                     f"should_wait=False (non-boundary reason, not 'still unfolding')[/yellow]"
@@ -216,7 +249,7 @@ async def episode_extraction_from_conversation(
             # summary is already set by _generate_episode_memory as content[:200]+"..."
             episode_list.append(episode_result)
         else:
-            console.print(f"  [red][ERROR] Unexpected result type: {episode_result}[/red]")
+            logger.error(f"  [ERROR] Unexpected result type: {episode_result}")
             raise RuntimeError("Episode extraction returned unexpected result")
 
     # Update progress to 100%
@@ -241,8 +274,8 @@ async def episode_extraction_from_conversation(
             episode = await episode_extractor._generate_episode_memory(episode, processed_data)
             episode.original_data = processed_data
         except Exception as e:
-            console.print(
-                f"  [yellow][!] Final segment episode memory generation failed: {e}[/yellow]"
+            logger.warn(
+                f"  [!] Final segment episode memory generation failed: {e}"
             )
             episode.original_data = [
                 episode_extractor._data_process(rd) for rd in history_raw_data_list
@@ -305,7 +338,7 @@ async def process_single_conversation(
         return conv_id, episode_list
 
     except Exception as e:
-        console.print(f"\n[red][ERROR] Conversation {conv_id} failed: {e}[/red]")
+        logger.error(f"\n[ERROR] Conversation {conv_id} failed: {e}")
         if progress_counter:
             progress_counter["completed"] += 1
             progress_counter["failed"] += 1
@@ -327,19 +360,19 @@ async def main():
     save_dir = config.episodes_dir()
     save_dir.mkdir(parents=True, exist_ok=True)
 
-    console.print("\n[bold cyan]" + "=" * 80 + "[/bold cyan]")
-    console.print("[bold cyan]Stage 1: Memory Extraction (Episode Boundary Detection)[/bold cyan]")
-    console.print("[bold cyan]" + "=" * 80 + "[/bold cyan]\n")
+    logger.info("\n" + "=" * 80 + "")
+    logger.info("Stage 1: Memory Extraction (Episode Boundary Detection)")
+    logger.info("" + "=" * 80 + "\n")
 
-    console.print(f"[INFO] Total conversations: {len(raw_data_dict)}", style="bold cyan")
+    logger.info(f"[INFO] Total conversations: {len(raw_data_dict)}", style="bold cyan")
     total_messages = sum(len(conv) for conv in raw_data_dict.values())
-    console.print(f"[INFO] Total messages: {total_messages}", style="bold blue")
-    console.print(f"[INFO] Save directory: {save_dir}", style="bold green")
+    logger.info(f"[INFO] Total messages: {total_messages}", style="bold blue")
+    logger.info(f"[INFO] Save directory: {save_dir}", style="bold green")
 
     # Initialize shared LLM Provider
-    console.print("[INFO] Initializing LLM Provider...", style="yellow")
-    console.print(f"   Model: {config.llm_config[llm_service]['model']}", style="dim")
-    console.print(f"   Base URL: {config.llm_config[llm_service]['base_url']}", style="dim")
+    logger.info("[INFO] Initializing LLM Provider...", style="yellow")
+    logger.info(f"   Model: {config.llm_config[llm_service]['model']}", style="dim")
+    logger.info(f"   Base URL: {config.llm_config[llm_service]['base_url']}", style="dim")
 
     shared_llm_provider = LLMProvider(
         provider_type="openai",
@@ -430,22 +463,22 @@ async def main():
             successful += 1
             all_episodes.extend(ep_list)
 
-    console.print("\n" + "=" * 60, style="dim")
-    console.print("[STATS] Processing Statistics:", style="bold")
-    console.print(f"   [SUCCESS] Conversations: {successful}/{len(raw_data_dict)}", style="green")
-    console.print(f"   [INFO] Total episodes: {len(all_episodes)}", style="blue")
-    console.print(f"   [TIME] Elapsed: {elapsed:.2f}s", style="yellow")
-    console.print(
+    logger.info("\n" + "=" * 60, style="dim")
+    logger.info("[STATS] Processing Statistics:", style="bold")
+    logger.info(f"   [SUCCESS] Conversations: {successful}/{len(raw_data_dict)}", style="green")
+    logger.info(f"   [INFO] Total episodes: {len(all_episodes)}", style="blue")
+    logger.info(f"   [TIME] Elapsed: {elapsed:.2f}s", style="yellow")
+    logger.info(
         f"   [TIME] Average per conversation: {elapsed / len(raw_data_dict):.2f}s", style="cyan"
     )
-    console.print("=" * 60, style="dim")
+    logger.info("=" * 60, style="dim")
 
     # Save summary
     all_dicts = [ep.to_dict() for ep in all_episodes]
     summary_file = save_dir / "episode_list_all.json"
     with open(summary_file, "w", encoding="utf-8") as f:
         json.dump(all_dicts, f, ensure_ascii=False, indent=2)
-    console.print(f"\n[SAVE] Summary saved to: {summary_file}", style="green")
+    logger.info(f"\n[SAVE] Summary saved to: {summary_file}", style="green")
 
     # Save processing summary
     summary = {
@@ -459,7 +492,7 @@ async def main():
     summary_info_file = save_dir / "processing_summary.json"
     with open(summary_info_file, "w", encoding="utf-8") as f:
         json.dump(summary, f, ensure_ascii=False, indent=2)
-    console.print(f"[SAVE] Processing summary saved to: {summary_info_file}\n", style="green")
+    logger.info(f"[SAVE] Processing summary saved to: {summary_info_file}\n", style="green")
 
 
 if __name__ == "__main__":

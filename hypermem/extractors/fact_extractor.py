@@ -1,20 +1,46 @@
-"""
-Topic-based Fact Extractor - Two-stage Extraction Pipeline
+"""Topic-scoped fact extractor — stage 3 of the HyperMem write path.
 
-Stage 1: Fact Extraction
-- Extract key facts from a Topic and its associated Episodes
-- Each fact is a complete statement that can directly answer user queries
-- Supports cross-episode information merging
-- Output: Fact list
+This module mines atomic, self-contained facts from a topic and its episodes, then links them
+into the hypergraph's finest layer. Facts are the units retrieval ultimately returns, so the bar
+is that each one answers a query on its own, without needing its source episode for context:
+"Ashwin's flight to Berlin departs on 12 March", not "the flight departs then".
 
-Stage 2: Role and Weight Assignment
-- Assign roles and importance weights to each fact within the topic
-- Build fact hyperedges (FactHyperedge), connecting facts to episodes
-- Output: Fact hyperedges
+Extraction runs per topic, over that topic's episodes together rather than per episode. That is
+deliberate: seeing all episodes of a scenario at once lets the LLM merge repeated or
+incrementally revealed information into a single `Fact` carrying several `episode_ids`, instead
+of emitting near-duplicate facts per episode.
 
-Methods:
-- extract_facts(): Execute the complete two-stage pipeline
-  Returns: (FactExtractResult, FactHyperedgeExtractResult)
+A call takes a `Topic` (supplying title, summary and `episode_ids`) and the `list[Episode]`
+those IDs resolve to; callers resolve that list themselves, and unresolvable topics are skipped.
+It returns `(FactExtractResult | None, list[FactHyperedgeExtractResult])`. Watch the
+cardinality: **one `FactExtractResult` per topic, but one `FactHyperedgeExtractResult` per
+episode**, so a topic spanning five episodes yields one fact result and up to five hyperedge
+results.
+
+The two LLM calls per topic (plus retries on validation failure) use `FACT_EXTRACTION_PROMPT`
+and `FACT_ROLE_ASSIGNMENT_PROMPT` from `hypermem.prompts.fact_prompts`, with `FactHyperedge` and
+`FactRole` coming from `hypermem.structure`. Unlike `TopicExtractor`, calls are independent
+across topics — nothing is carried between them — so topics can safely be processed
+concurrently with `asyncio.gather`.
+
+Example:
+    Mining facts for every topic produced by stage 2::
+
+        extractor = FactExtractor(llm_provider=provider)
+        episode_by_id = {episode.event_id: episode for episode in episodes}
+        fact_results, fact_hyperedges = [], []
+        for topic in topics:
+            topic_episodes = [
+                episode_by_id[episode_id]
+                for episode_id in topic.episode_ids
+                if episode_id in episode_by_id
+            ]
+            if not topic_episodes:
+                continue                      # nothing to mine; skip the topic
+            result, hyperedges = await extractor.extract_facts(topic, topic_episodes)
+            if result:
+                fact_results.append(result)
+            fact_hyperedges.extend(hyperedges)
 """
 
 from __future__ import annotations
@@ -31,7 +57,7 @@ try:
     HAS_JSON_REPAIR = True
 except ImportError:
     HAS_JSON_REPAIR = False
-    print("Warning: json_repair library is not installed. Standard json parsing will be used. Install with: pip install json-repair")
+    logger.warn("Warning: json_repair library is not installed. Standard json parsing will be used. Install with: pip install json-repair")
 
 from hypermem.llm.llm_provider import LLMProvider
 from hypermem.prompts.fact_prompts import (
@@ -40,9 +66,9 @@ from hypermem.prompts.fact_prompts import (
 )
 from hypermem.structure import FactHyperedge, FactRole
 from hypermem.types import Episode, Fact, Topic
-from hypermem.utils.logger import get_logger
+from hypermem.utils.logger import StructuredLogger
 
-logger = get_logger(__name__)
+logger = StructuredLogger(__name__)
 
 
 @dataclass
@@ -144,18 +170,33 @@ class FactHyperedgeExtractResult:
 
 
 class FactExtractor:
-    """
-    Topic-based Fact Extractor - Two-stage Extraction Pipeline
+    """Mines atomic facts from a topic's episodes and builds the L1 fact hyperedges.
 
-    Design Goals:
-    1. Extract facts from topics and associated episodes that can directly answer user queries
-    2. Each fact is a complete statement containing sufficient context information
-    3. Support cross-episode information merging (multiple episodes under the same topic may describe the same fact)
-    4. Assign roles and weights to facts, and build hyperedge connections
+    This is stage 3, the last LLM-backed stage. It produces the L1 layer: the `Fact` nodes
+    retrieval eventually surfaces to the user, and the `FactHyperedge` objects that anchor each
+    fact to the episode it came from. It consumes topics from `TopicExtractor`, and its output
+    feeds `HypergraphExtractor.build_hypergraph` as `fact_results` and `fact_hyperedge_results`.
 
-    Usage:
-    - extract_facts(): Two-stage pipeline, returns fact list and fact hyperedges
-      Returns: (FactExtractResult, List[FactHyperedgeExtractResult])
+    Extraction runs in two passes. `_extract_facts_stage` reads the topic and all its episodes
+    and emits `Fact` objects; facts restated across episodes are merged into one fact whose
+    `episode_ids` lists every source, which is why extraction is topic-scoped rather than
+    episode-scoped. `_assign_fact_roles_stage` then labels each fact with a `FactRole` (`core`,
+    `context`, `detail`, `temporal`, `causal`), a weight, and an overall extraction confidence,
+    with unlabelled facts falling back to `DETAIL` at weight 0.5.
+
+    `_build_fact_hyperedges` emits **one hyperedge per episode**, not per topic, with a
+    deterministic ID of `fact_hyperedge_{episode_id}`; episodes contributing no facts are
+    skipped. Because the ID keys on the episode alone, two topics that both mine facts from the
+    same episode produce colliding IDs — `HypergraphExtractor` relies on this, merging their
+    `relation` and `weights` maps into a single hyperedge at assembly time.
+
+    Both passes validate the parsed LLM response (`_validate_fact_extraction`,
+    `_validate_fact_role_assignment`) and retry with the validation errors fed back as prompt
+    feedback. `json_repair` recovers malformed JSON when it is installed.
+
+    Attributes:
+        llm_provider: Provider used for both extraction and role assignment.
+        llm_kwargs: Extra keyword arguments forwarded to the provider.
     """
     
     def __init__(self, llm_provider: LLMProvider = LLMProvider, **llm_kwargs: Any) -> None:  # type: ignore[assignment]
@@ -387,16 +428,16 @@ class FactExtractor:
         )
         
         # Print initial input (with length limit)
-        print("\n" + "="*80)
-        print("[Stage 1] LLM Input - Fact Extraction")
-        print("="*80)
+        logger.info("\n" + "="*80)
+        logger.info("[Stage 1] LLM Input - Fact Extraction")
+        logger.info("="*80)
         max_display_length = 1500
         if len(prompt) > max_display_length:
-            print(prompt[:max_display_length])
-            print(f"\n... (truncated, total length: {len(prompt)} characters)")
+            logger.info(prompt[:max_display_length])
+            logger.info(f"\n... (truncated, total length: {len(prompt)} characters)")
         else:
-            print(prompt)
-        print("="*80)
+            logger.info(prompt)
+        logger.info("="*80)
         
         attempt = 0
         last_feedback = None
@@ -418,11 +459,11 @@ class FactExtractor:
                 )
 
                 # Print output
-                print("\n" + "="*80)
-                print(f"[Stage 1] LLM Output (attempt {attempt})")
-                print("="*80)
-                print(resp)
-                print("="*80)
+                logger.info("\n" + "="*80)
+                logger.info(f"[Stage 1] LLM Output (attempt {attempt})")
+                logger.info("="*80)
+                logger.info(resp)
+                logger.info("="*80)
 
                 # JSON mode should guarantee valid JSON; use json_repair as fallback
                 try:
@@ -477,7 +518,7 @@ class FactExtractor:
                 reasoning = data.get("reasoning", "")
                 
                 logger.info(f"[Stage1] Extracted {len(facts)} facts (attempt {attempt})")
-                print(f"  OK: Fact extraction validation passed (attempt {attempt})")
+                logger.info(f"  OK: Fact extraction validation passed (attempt {attempt})")
                 
                 return FactExtractResult(
                     topic_id=topic_id,
@@ -486,8 +527,8 @@ class FactExtractor:
                 )
                 
             except (json.JSONDecodeError, ValueError, Exception) as e:
-                print(f"  Attempt {attempt} failed: {type(e).__name__}")
-                print(f"  Error details: {str(e)}")
+                logger.error(f"  Attempt {attempt} failed: {type(e).__name__}")
+                logger.error(f"  Error details: {str(e)}")
 
                 # Record feedback for next attempt (injected into original prompt, not accumulated)
                 if isinstance(e, json.JSONDecodeError):
@@ -604,16 +645,16 @@ class FactExtractor:
         )
         
         # Print initial input
-        print("\n" + "="*80)
-        print("[Stage 2] LLM Input - Role Assignment")
-        print("="*80)
+        logger.info("\n" + "="*80)
+        logger.info("[Stage 2] LLM Input - Role Assignment")
+        logger.info("="*80)
         max_display_length = 1500
         if len(prompt) > max_display_length:
-            print(prompt[:max_display_length])
-            print(f"\n... (truncated, total length: {len(prompt)} characters)")
+            logger.info(prompt[:max_display_length])
+            logger.info(f"\n... (truncated, total length: {len(prompt)} characters)")
         else:
-            print(prompt)
-        print("="*80)
+            logger.info(prompt)
+        logger.info("="*80)
         
         attempt = 0
         last_feedback = None
@@ -634,11 +675,11 @@ class FactExtractor:
                     response_format={"type": "json_object"}
                 )
 
-                print("\n" + "="*80)
-                print(f"[Stage 2] LLM Output (attempt {attempt})")
-                print("="*80)
-                print(resp)
-                print("="*80)
+                logger.info("\n" + "="*80)
+                logger.info(f"[Stage 2] LLM Output (attempt {attempt})")
+                logger.info("="*80)
+                logger.info(resp)
+                logger.info("="*80)
 
                 # JSON mode should guarantee valid JSON; use json_repair as fallback
                 try:
@@ -676,7 +717,7 @@ class FactExtractor:
                     try:
                         role = FactRole(role_str)
                     except ValueError:
-                        logger.warning(f"[Stage2] Unknown role type: {role_str}, using default value 'detail'")
+                        logger.warn(f"[Stage2] Unknown role type: {role_str}, using default value 'detail'")
                         role = FactRole.DETAIL
 
                     fact_roles[actual_fact_id] = role
@@ -686,7 +727,7 @@ class FactExtractor:
                 reasoning = data.get("reasoning", "")
                 
                 logger.info(f"[Stage2] Completed role assignment - {len(fact_roles)} facts (attempt {attempt})")
-                print(f"  OK: Role assignment validation passed (attempt {attempt})")
+                logger.info(f"  OK: Role assignment validation passed (attempt {attempt})")
                 
                 return RoleAssignmentResult(
                     fact_roles=fact_roles,
@@ -696,8 +737,8 @@ class FactExtractor:
                 )
                 
             except (json.JSONDecodeError, ValueError, Exception) as e:
-                print(f"  Attempt {attempt} failed: {type(e).__name__}")
-                print(f"  Error details: {str(e)}")
+                logger.error(f"  Attempt {attempt} failed: {type(e).__name__}")
+                logger.error(f"  Error details: {str(e)}")
 
                 valid_roles_str = ', '.join([role.value for role in FactRole])
                 if isinstance(e, json.JSONDecodeError):
@@ -778,15 +819,34 @@ class FactExtractor:
         topic: Topic,
         episodes: list[Episode]
     ) -> tuple[FactExtractResult | None, list[FactHyperedgeExtractResult]]:
-        """
-        Two-stage fact extraction pipeline
+        """Mine facts from a topic's episodes and build one fact hyperedge per episode.
+
+        WHAT IT EXTRACTS
+            Self-contained `Fact` statements — each answerable without its source episode —
+            merged across episodes where the same information recurs, then labelled with a
+            `FactRole` and an importance weight.
+
+        HOW IT FEEDS THE NEXT STAGE
+            Both return values pass directly to `HypergraphExtractor.build_hypergraph`:
+            `fact_results=[...]` becomes the L1 nodes, `fact_hyperedge_results=[...]` becomes
+            their links. At assembly, `Fact.episode_ids` is the join key against the merged
+            hyperedge map, and each fact's role is read back out of
+            `fact_hyperedge.relation[fact_id]`, defaulting to `"detail"`.
 
         Args:
-            topic: Topic object
-            episodes: Associated Episode list
+            topic: Topic supplying context and the set of episodes to mine.
+            episodes: Episodes resolved from `topic.episode_ids`. Callers resolve these; a
+                topic whose episodes cannot be resolved should be skipped, not passed empty.
 
         Returns:
-            (FactExtractResult, List[FactHyperedgeExtractResult]) tuple
+            `(FactExtractResult, list[FactHyperedgeExtractResult])`. When stage 1 finds no
+            facts, returns the empty `FactExtractResult` and `[]` without running stage 2 —
+            so an empty hyperedge list does not by itself indicate an error.
+
+        Note:
+            LLM and validation failures inside either stage propagate to the caller after the
+            internal retries are exhausted. `stage2_hypergraph_extraction.py` wraps this call
+            in its own retry loop and continues to the next topic on final failure.
         """
         logger.info(f"[FactExtractor] Starting two-stage fact extraction - Topic: {topic.topic_id}")
 
@@ -794,7 +854,7 @@ class FactExtractor:
         fact_result = await self._extract_facts_stage(topic, episodes)
 
         if not fact_result.facts:
-            logger.warning("[FactExtractor] No facts were extracted")
+            logger.warn("[FactExtractor] No facts were extracted")
             return fact_result, []
 
         # ========== Stage 2: Role Assignment ==========

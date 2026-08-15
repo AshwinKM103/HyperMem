@@ -1,8 +1,36 @@
-"""
-Episode Extraction Base Classes
+"""Episode extraction interface — the modality seam of the HyperMem write path.
 
-Provides the base class and data structures for detecting episode boundaries
-in various types of content (conversations, emails, notes, etc.).
+Every stage-1 extractor implements the same contract: consume a stream of raw content and emit
+`Episode` objects at detected boundaries. Episode boundaries are the only genuinely
+modality-specific step in the pipeline — a chat log, an email thread and a document each
+segment differently, while topics and facts operate on `Episode` objects and are
+modality-agnostic. This module is where that variation is isolated.
+
+A call takes an `EpisodeExtractRequest`, carrying prior `RawData` (history), new `RawData`, and
+participant IDs. Each `RawData` is one unit of source content — a chat message, an email —
+plus its metadata, and round-trips through JSON so checkpoints can be replayed. The call
+returns `tuple[Episode | None, StatusResult | None]`: an `Episode` appears only at a detected
+boundary, and otherwise `StatusResult.should_wait` tells the caller whether the event is still
+unfolding (keep buffering) or extraction declined for another reason.
+
+Only `hypermem.types` (for `Episode` and `RawDataType`) and `hypermem.llm.llm_provider` (for the
+provider handle subclasses hold) are needed here; the module issues no LLM calls of its own.
+`ConvEpisodeExtractor` (conv_episode_extractor.py) is currently the only concrete subclass,
+covering `RawDataType.CONVERSATION`.
+
+Example:
+    Implementing a new modality requires only `extract_episode`::
+
+        class EmailEpisodeExtractor(EpisodeExtractor):
+            def __init__(self, llm_provider):
+                super().__init__(RawDataType.EMAIL, llm_provider)
+
+            async def extract_episode(self, request):
+                if not self._thread_is_closed(request.new_raw_data_list):
+                    return None, StatusResult(should_wait=True)
+                return self._build_episode(request), StatusResult(should_wait=False)
+
+See `hypermem/extractors/README.md` for how stage 1 feeds `TopicExtractor`.
 """
 
 from __future__ import annotations
@@ -244,15 +272,33 @@ class StatusResult:
 
 
 class EpisodeExtractor(ABC):
-    """Abstract base class for episode extraction from raw data.
+    """Abstract base for stage-1 extractors that segment raw content into episodes.
 
-    Defines the interface for detecting episode boundaries in different content types
-    (conversations, emails, etc.) and extracting structured Episode objects.
-    Subclasses implement extraction logic specific to a data type.
+    This is the first stage of the HyperMem write path, converting an unbounded stream of raw
+    content into the bounded `Episode` units that `TopicExtractor` consumes. Nothing downstream
+    of this class sees `RawData`; the episode is the pipeline's universal currency.
+
+    Because it consumes a stream rather than a finished collection, this is the only extractor
+    that can decline to produce output. Callers invoke `extract_episode` once per new item and
+    interpret the result as follows:
+
+    ==========================  ========================================================
+    Result                      Caller action
+    ==========================  ========================================================
+    `(None, should_wait=True)`  Event still unfolding. Append the item to history.
+    `(None, should_wait=False)` No episode for another reason (filtered or malformed
+                                item). Still buffer, but the distinction is preserved
+                                for extraction statistics.
+    `(Episode, ...)`            Boundary reached. Emit and reset the history buffer.
+    ==========================  ========================================================
+
+    Subclasses must not retain conversation state between calls. History arrives on every
+    request, which is what makes stage 1 checkpointable and resumable mid-conversation.
 
     Attributes:
-        raw_data_type: The type of raw data this extractor processes (e.g., CONVERSATION).
-        llm_kwargs: Keyword arguments passed to the LLM provider for extraction.
+        raw_data_type: Modality this extractor handles, e.g. `RawDataType.CONVERSATION`.
+        llm_kwargs: Extra keyword arguments forwarded to the LLM provider.
+        _llm_provider: Provider handle used by subclasses for boundary detection.
     """
 
     def __init__(
@@ -277,17 +323,24 @@ class EpisodeExtractor(ABC):
 
     @abstractmethod
     async def extract_episode(self, request: EpisodeExtractRequest) -> tuple[Episode | None, StatusResult | None]:
-        """Extract episode(s) from raw data.
+        """Detect an episode boundary in the new raw data and emit an episode if one closed.
 
-        Detects episode boundaries in the new raw data, using history for context.
-        May return None episode if the data is insufficient to form a complete episode,
-        along with a status result indicating whether to wait for more data.
+        WHAT IT EXTRACTS
+            A semantically cohesive segment of the stream, summarised and attributed. The
+            returned `Episode` carries `original_data` for traceability plus LLM-generated
+            `subject`, `summary` and `episode_description` fields.
+
+        HOW IT FEEDS THE NEXT STAGE
+            Emitted episodes accumulate in the caller's list and are passed one at a time to
+            `TopicExtractor.extract_topic`, which matches each against existing topics. The
+            `summary` and `episode_description` fields are what the topic matcher reads, so
+            an episode with an empty summary will match poorly.
 
         Args:
-            request: EpisodeExtractRequest with history, new data, and user list.
+            request: History, new raw data, participant IDs, and the smart-mask flag.
 
         Returns:
-            Tuple of (Episode or None, StatusResult or None). Episode contains the
-            extracted episode if complete. StatusResult indicates wait status.
+            `(Episode | None, StatusResult | None)`. See the class docstring's wait protocol
+            for how callers must interpret each combination.
         """
         pass

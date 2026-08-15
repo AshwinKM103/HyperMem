@@ -27,41 +27,52 @@ import time
 from datetime import datetime
 from pathlib import Path
 
+from hypermem.utils.logger import StructuredLogger
+
 # Get the current directory
 EVAL_DIR = Path(__file__).parent.absolute()
 
+logger = StructuredLogger(__name__)
+
 
 def get_stage_info() -> dict[int, dict[str, str]]:
-    """Get information for each stage"""
+    """Get information for each stage.
+
+    ``module`` is the importable module path used to invoke the stage via
+    ``python -m`` (see run_stage()). This replaces the previous approach of
+    running the stage as a bare script path, which relied on each stage file
+    doing its own ``sys.path.insert()`` to make the ``hypermem`` package
+    importable.
+    """
     return {
         1: {
             "name": "Memory Extraction",
-            "script": "stage1_memory_extraction.py",
+            "module": "hypermem.main.stage1_memory_extraction",
             "description": "Detect episode boundaries in conversations and extract Episodes",
         },
         2: {
             "name": "Hypergraph Extraction",
-            "script": "stage2_hypergraph_extraction.py",
+            "module": "hypermem.main.stage2_hypergraph_extraction",
             "description": "Extract hypergraph structure from Episodes (Episode -> Topic -> Fact)",
         },
         3: {
             "name": "Index Building",
-            "script": "stage3_hypergraph_index.py",
+            "module": "hypermem.main.stage3_hypergraph_index",
             "description": "Build BM25 and vector retrieval indexes",
         },
         4: {
             "name": "Hypergraph Retrieval",
-            "script": "stage4_hypergraph_retrieval.py",
+            "module": "hypermem.main.stage4_hypergraph_retrieval",
             "description": "Perform hypergraph retrieval to obtain relevant memories",
         },
         5: {
             "name": "Response Generation",
-            "script": "stage5_response.py",
+            "module": "hypermem.main.stage5_response",
             "description": "Generate answers based on retrieval results",
         },
         6: {
             "name": "Evaluation",
-            "script": "stage6_eval.py",
+            "module": "hypermem.main.stage6_eval",
             "description": "Evaluate the quality of generated answers",
         },
     }
@@ -78,17 +89,18 @@ def run_stage(stage_num: int, stage_info: dict[str, str]) -> bool:
     Returns:
         Whether the stage succeeded
     """
-    script_path = EVAL_DIR / stage_info["script"]
-    
-    if not script_path.exists():
-        print(f"  ❌ Script not found: {script_path}")
+    module_name = stage_info["module"]
+    module_file = EVAL_DIR / f"{module_name.rsplit('.', 1)[-1]}.py"
+
+    if not module_file.exists():
+        logger.info(f"  ❌ Stage module not found: {module_file}")
         return False
-    
-    print(f"\n{'='*60}")
-    print(f"📍 Stage {stage_num}: {stage_info['name']}")
-    print(f"   {stage_info['description']}")
-    print(f"   Script: {stage_info['script']}")
-    print(f"{'='*60}")
+
+    logger.info(f"\n{'='*60}")
+    logger.info(f"📍 Stage {stage_num}: {stage_info['name']}")
+    logger.info(f"   {stage_info['description']}")
+    logger.info(f"   Module: {module_name}")
+    logger.info(f"{'='*60}")
     
     start_time = time.time()
     
@@ -101,30 +113,33 @@ def run_stage(stage_num: int, stage_info: dict[str, str]) -> bool:
 
         # Print resolved experiment name for debugging
         env_name = os.environ.get("HYPERMEM_EXPERIMENT_NAME", "(default)")
-        print(f"   Env: HYPERMEM_EXPERIMENT_NAME={env_name}")
+        logger.info(f"   Env: HYPERMEM_EXPERIMENT_NAME={env_name}")
 
-        # Run the script using subprocess, inheriting env vars
+        # Run the stage as a module (python -m hypermem.main.stageN...), inheriting
+        # env vars. Using -m (rather than a bare script path) means the stage's own
+        # imports resolve via the installed/repo-root package structure, with no
+        # need for the stage file to mutate sys.path itself.
         subprocess.run(
-            [sys.executable, str(script_path)],
+            [sys.executable, "-m", module_name],
             cwd=str(EVAL_DIR.parent.parent),
             env=os.environ.copy(),
             check=True,
         )
         
         elapsed = time.time() - start_time
-        print(f"\n✅ Stage {stage_num} completed (elapsed: {elapsed:.1f}s)")
+        logger.info(f"\n✅ Stage {stage_num} completed (elapsed: {elapsed:.1f}s)")
         return True
         
     except subprocess.CalledProcessError as e:
         elapsed = time.time() - start_time
-        print(f"\n❌ Stage {stage_num} failed (elapsed: {elapsed:.1f}s)")
-        print(f"   Error code: {e.returncode}")
+        logger.error(f"\n❌ Stage {stage_num} failed (elapsed: {elapsed:.1f}s)")
+        logger.error(f"   Error code: {e.returncode}")
         return False
         
     except Exception as e:
         elapsed = time.time() - start_time
-        print(f"\n❌ Stage {stage_num} exception (elapsed: {elapsed:.1f}s)")
-        print(f"   Error: {e}")
+        logger.info(f"\n❌ Stage {stage_num} exception (elapsed: {elapsed:.1f}s)")
+        logger.error(f"   Error: {e}")
         return False
 
 
@@ -182,13 +197,13 @@ Examples:
     
     # List all stages
     if args.list:
-        print("\n📋 Available Stages:")
-        print("-" * 60)
+        logger.info("\n📋 Available Stages:")
+        logger.info("-" * 60)
         for num, info in stage_info.items():
-            print(f"  Stage {num}: {info['name']}")
-            print(f"           {info['description']}")
-            print(f"           Script: {info['script']}")
-            print()
+            logger.info(f"  Stage {num}: {info['name']}")
+            logger.info(f"           {info['description']}")
+            logger.info(f"           Script: {info['script']}")
+            logger.info()
         return
     
     # Determine which stages to run
@@ -198,16 +213,16 @@ Examples:
         stages_to_run = [s for s in range(args.start, args.end + 1) if s in stage_info]
     
     if not stages_to_run:
-        print("❌ No valid stages to run")
+        logger.info("❌ No valid stages to run")
         return
     
     # Print execution plan
-    print("\n" + "=" * 60)
-    print("🚀 HyperMem Evaluation Pipeline")
-    print("=" * 60)
-    print(f"📅 Start time: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
-    print(f"📋 Execution plan: Stage {', '.join(map(str, stages_to_run))}")
-    print("=" * 60)
+    logger.info("\n" + "=" * 60)
+    logger.info("🚀 HyperMem Evaluation Pipeline")
+    logger.info("=" * 60)
+    logger.info(f"📅 Start time: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
+    logger.info(f"📋 Execution plan: Stage {', '.join(map(str, stages_to_run))}")
+    logger.info("=" * 60)
     
     # Run each stage
     total_start = time.time()
@@ -218,34 +233,34 @@ Examples:
         results[stage_num] = success
         
         if not success and not args.continue_on_error:
-            print(f"\n⚠️ Stage {stage_num} failed, aborting subsequent stages")
-            print("   Use --continue-on-error to continue running subsequent stages")
+            logger.error(f"\n⚠️ Stage {stage_num} failed, aborting subsequent stages")
+            logger.error("   Use --continue-on-error to continue running subsequent stages")
             break
     
     # Print summary
     total_elapsed = time.time() - total_start
     
-    print("\n" + "=" * 60)
-    print("📊 Execution Summary")
-    print("=" * 60)
-    print(f"⏱️  Total elapsed: {total_elapsed:.1f}s ({total_elapsed/60:.1f}min)")
-    print()
+    logger.info("\n" + "=" * 60)
+    logger.info("📊 Execution Summary")
+    logger.info("=" * 60)
+    logger.info(f"⏱️  Total elapsed: {total_elapsed:.1f}s ({total_elapsed/60:.1f}min)")
+    logger.info()
     
     success_count = sum(1 for r in results.values() if r)
     fail_count = sum(1 for r in results.values() if not r)
     
     for stage_num, success in results.items():
         status = "✅ Success" if success else "❌ Failed"
-        print(f"   Stage {stage_num}: {status}")
+        logger.info(f"   Stage {stage_num}: {status}")
     
-    print()
-    print(f"   Succeeded: {success_count}/{len(results)}")
+    logger.info()
+    logger.info(f"   Succeeded: {success_count}/{len(results)}")
 
     if fail_count > 0:
-        print(f"   Failed: {fail_count}/{len(results)}")
+        logger.error(f"   Failed: {fail_count}/{len(results)}")
         sys.exit(1)
     else:
-        print("\n🎉 All stages completed successfully!")
+        logger.info("\n🎉 All stages completed successfully!")
 
 
 if __name__ == "__main__":

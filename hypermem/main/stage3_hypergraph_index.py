@@ -15,7 +15,6 @@ hypergraphs → fact indexing → episode indexing → topic indexing → save
 import asyncio
 import json
 import pickle
-import sys
 from collections import defaultdict
 from pathlib import Path
 from typing import Any
@@ -37,12 +36,12 @@ from rich.progress import (
     TimeRemainingColumn,
 )
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
-
 from hypermem.config import ExperimentConfig
 from hypermem.llm.embedding_provider import EmbeddingProvider
+from hypermem.utils.logger import StructuredLogger
 
 console = Console()
+logger = StructuredLogger(__name__)
 
 
 def ensure_nltk_data():
@@ -299,8 +298,8 @@ def build_bm25_index_for_single_conv(
 
         # ===== 4. Build BM25 index(es) =====
         if not (fact_corpus or episode_corpus or topic_corpus):
-            console.print(
-                f"  [yellow][!] Conversation {conv_id}: no documents, skipping index creation[/yellow]"
+            logger.warn(
+                f"  [!] Conversation {conv_id}: no documents, skipping index creation"
             )
             return False
 
@@ -349,7 +348,7 @@ def build_bm25_index_for_single_conv(
         return (True, "completed")
 
     except Exception as e:
-        console.print(f"  [red][X] Conversation {conv_id}: BM25 index building failed - {e}[/red]")
+        logger.error(f"  [X] Conversation {conv_id}: BM25 index building failed - {e}")
         return (False, "failed")
 
 
@@ -372,18 +371,18 @@ async def build_bm25_index_for_hypergraph(
         max_workers: Maximum concurrency
         skip_existing: Whether to skip existing index files (checkpoint resume)
     """
-    console.print("\n[bold cyan]" + "=" * 80 + "[/bold cyan]")
-    console.print("[bold cyan]Starting Hypergraph BM25 Index Building (Parallel Mode)[/bold cyan]")
-    console.print("[bold cyan]" + "=" * 80 + "[/bold cyan]\n")
-    console.print(f"[bold]Skip existing:[/bold] {'Yes' if skip_existing else 'No'}\n")
+    logger.info("\n" + "=" * 80 + "")
+    logger.info("Starting Hypergraph BM25 Index Building (Parallel Mode)")
+    logger.info("" + "=" * 80 + "\n")
+    logger.info(f"Skip existing: {'Yes' if skip_existing else 'No'}\n")
 
     # Initialize NLTK
-    console.print("Ensuring NLTK data is available...")
+    logger.info("Ensuring NLTK data is available...")
     ensure_nltk_data()
     stemmer = PorterStemmer()
     stop_words = set(stopwords.words("english"))
     indexing_mode = getattr(config, "bm25_indexing_mode", "pooled")
-    console.print(f"[bold]BM25 indexing mode:[/bold] {indexing_mode}\n")
+    logger.info(f"BM25 indexing mode: {indexing_mode}\n")
 
     # Create semaphore for concurrency control
     semaphore = asyncio.Semaphore(max_workers)
@@ -473,8 +472,8 @@ async def build_bm25_index_for_hypergraph(
         elif isinstance(r, Exception):
             failed_count += 1
 
-    console.print("\n[bold green][OK] BM25 index building complete[/bold green]")
-    console.print(f"    New: {completed_count}, Skipped: {skipped_count}, Failed: {failed_count}")
+    logger.info("\n[OK] BM25 index building complete")
+    logger.error(f"    New: {completed_count}, Skipped: {skipped_count}, Failed: {failed_count}")
 
 
 def build_embedding_index_for_single_conv(
@@ -529,7 +528,7 @@ def build_embedding_index_for_single_conv(
             hypergraph = json.load(f)
 
         # ===== Step 1: Collect node texts and generate initial node embeddings =====
-        print("  [Step 1] Generating initial node embeddings...")
+        logger.info("  [Step 1] Generating initial node embeddings...")
 
         texts_to_embed = []
         node_text_map = []  # Record node info for each text
@@ -837,8 +836,8 @@ def build_embedding_index_for_single_conv(
         return (True, "completed")
 
     except Exception as e:
-        console.print(
-            f"  [red][X] Conversation {conv_id}: Embedding index building failed - {e}[/red]"
+        logger.error(
+            f"  [X] Conversation {conv_id}: Embedding index building failed - {e}"
         )
         return (False, "failed")
 
@@ -866,18 +865,18 @@ async def build_embedding_index_for_hypergraph(
         max_workers: Maximum concurrency
         skip_existing: Whether to skip existing index files (checkpoint resume)
     """
-    console.print("\n[bold cyan]" + "=" * 80 + "[/bold cyan]")
-    console.print(
-        "[bold cyan]Starting Hypergraph Vector Embedding Index Building (Parallel Mode, with Hyperedge Propagation)[/bold cyan]"
+    logger.info("\n" + "=" * 80 + "")
+    logger.info(
+        "Starting Hypergraph Vector Embedding Index Building (Parallel Mode, with Hyperedge Propagation)"
     )
-    console.print("[bold cyan]" + "=" * 80 + "[/bold cyan]\n")
-    console.print(
-        f"[bold]Alpha parameter:[/bold] {alpha} (influence weight of hyperedge info on nodes)"
+    logger.info("" + "=" * 80 + "\n")
+    logger.info(
+        f"Alpha parameter: {alpha} (influence weight of hyperedge info on nodes)"
     )
-    console.print(
-        f"[bold]Aggregation method:[/bold] {aggregate_type} (mean=stable/sum=highlights hubs)"
+    logger.info(
+        f"Aggregation method: {aggregate_type} (mean=stable/sum=highlights hubs)"
     )
-    console.print(f"[bold]Skip existing:[/bold] {'Yes' if skip_existing else 'No'}\n")
+    logger.info(f"Skip existing: {'Yes' if skip_existing else 'No'}\n")
 
     # Initialize embedding provider
     embedding_provider = EmbeddingProvider(
@@ -976,17 +975,17 @@ async def build_embedding_index_for_hypergraph(
         elif isinstance(r, Exception):
             failed_count += 1
 
-    console.print("\n[bold green][OK] Embedding index building complete[/bold green]")
-    console.print(f"    New: {completed_count}, Skipped: {skipped_count}, Failed: {failed_count}")
+    logger.info("\n[OK] Embedding index building complete")
+    logger.error(f"    New: {completed_count}, Skipped: {skipped_count}, Failed: {failed_count}")
 
 
 async def main():
     """Main function: build hypergraph indexes in parallel"""
     config = ExperimentConfig()
 
-    console.print("\n[bold cyan]" + "=" * 80 + "[/bold cyan]")
-    console.print("[bold cyan]Stage 3: Hypergraph Index Building[/bold cyan]")
-    console.print("[bold cyan]" + "=" * 80 + "[/bold cyan]\n")
+    logger.info("\n" + "=" * 80 + "")
+    logger.info("Stage 3: Hypergraph Index Building")
+    logger.info("" + "=" * 80 + "\n")
 
     # Configure paths
     hypergraph_dir = config.hypergraph_dir()
@@ -1003,13 +1002,13 @@ async def main():
     # Checkpoint resume setting: whether to skip existing index files
     skip_existing = True  # True: skip existing files; False: force regeneration of all indexes
 
-    console.print(f"[bold]Experiment name:[/bold] {config.experiment_name}")
-    console.print(f"[bold]Hypergraph directory:[/bold] {hypergraph_dir}")
-    console.print(f"[bold]BM25 index save directory:[/bold] {bm25_save_dir}")
-    console.print(f"[bold]Vector index save directory:[/bold] {emb_save_dir}")
-    console.print(f"[bold]Number of conversations:[/bold] {config.num_conv}")
-    console.print(f"[bold]Concurrency:[/bold] {max_concurrent_tasks}")
-    console.print(f"[bold]Checkpoint resume:[/bold] {'Enabled' if skip_existing else 'Disabled'}\n")
+    logger.info(f"Experiment name: {config.experiment_name}")
+    logger.info(f"Hypergraph directory: {hypergraph_dir}")
+    logger.info(f"BM25 index save directory: {bm25_save_dir}")
+    logger.info(f"Vector index save directory: {emb_save_dir}")
+    logger.info(f"Number of conversations: {config.num_conv}")
+    logger.info(f"Concurrency: {max_concurrent_tasks}")
+    logger.info(f"Checkpoint resume: {'Enabled' if skip_existing else 'Disabled'}\n")
 
     # Create progress bar
     with Progress(
@@ -1056,9 +1055,9 @@ async def main():
                 skip_existing=skip_existing,
             )
 
-    console.print("\n[bold cyan]" + "=" * 80 + "[/bold cyan]")
-    console.print("[bold cyan]All Hypergraph Index Building Complete![/bold cyan]")
-    console.print("[bold cyan]" + "=" * 80 + "[/bold cyan]\n")
+    logger.info("\n" + "=" * 80 + "")
+    logger.info("All Hypergraph Index Building Complete!")
+    logger.info("" + "=" * 80 + "\n")
 
 
 if __name__ == "__main__":

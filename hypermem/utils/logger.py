@@ -19,11 +19,13 @@ Typical usage:
 
 import json
 import logging
+import os
 import re
 import sys
 import uuid
+from enum import Enum
 from pathlib import Path
-from typing import Any
+from typing import Any, Optional
 
 # Patterns for secret-like key=value pairs in free-text log messages, e.g.
 # "api_key=sk-abc123", "token: eyJhbGciOi...", "password='hunter2'".
@@ -71,6 +73,18 @@ class JSONFormatter(logging.Formatter):
             "experiment_name": getattr(record, "experiment_name", None),
             "run_id": getattr(record, "run_id", None),
         }
+        # Structured context attached via StructuredLogger (stage/task_id/metadata).
+        # Only included when present so the JSON shape stays stable for callers
+        # that use the plain get_logger() path without this context.
+        stage = getattr(record, "stage", None)
+        if stage is not None:
+            payload["stage"] = stage
+        task_id = getattr(record, "task_id", None)
+        if task_id is not None:
+            payload["task_id"] = task_id
+        metadata = getattr(record, "metadata", None)
+        if metadata is not None:
+            payload["metadata"] = metadata
         if record.exc_info:
             payload["exception"] = self.formatException(record.exc_info)
         return json.dumps(payload, default=str)
@@ -172,6 +186,136 @@ def get_logger(name: str) -> logging.Logger:
         handler.setFormatter(formatter)
         
         logger.addHandler(handler)
-    
+
     return logger
+
+
+class LogLevel(Enum):
+    """Supported severities for :class:`StructuredLogger`, mapped onto stdlib levels."""
+
+    DEBUG = logging.DEBUG
+    INFO = logging.INFO
+    WARN = logging.WARNING
+    ERROR = logging.ERROR
+
+
+class _ConsoleContextFormatter(logging.Formatter):
+    """Console formatter that appends structured context (stage/task_id/metadata).
+
+    Produces human-readable lines for local development while still surfacing the
+    same context fields the JSON formatter emits, e.g.:
+    ``2026-08-15 10:30:45 - hypermem.main.stage1 - INFO - Starting extraction [stage=1 task_id=abc metadata={'n': 3}]``
+    """
+
+    def format(self, record: logging.LogRecord) -> str:
+        record.msg = sanitize(record.getMessage())
+        record.args = ()
+        base = super().format(record)
+
+        context_parts: list[str] = []
+        stage = getattr(record, "stage", None)
+        if stage is not None:
+            context_parts.append(f"stage={stage}")
+        task_id = getattr(record, "task_id", None)
+        if task_id is not None:
+            context_parts.append(f"task_id={task_id}")
+        metadata = getattr(record, "metadata", None)
+        if metadata:
+            context_parts.append(f"metadata={metadata}")
+
+        if context_parts:
+            return f"{base} [{' '.join(context_parts)}]"
+        return base
+
+
+class StructuredLogger:
+    """Structured logger with console (dev) and JSON (prod) output modes.
+
+    Wraps the stdlib ``logging`` module so every call site can attach pipeline
+    context (``stage``, ``task_id``, ``metadata``) without hand-formatting
+    messages. Output format and level are configurable per-instance or via
+    environment variables:
+
+    - ``HYPERMEM_LOG_FORMAT``: ``"json"`` or ``"console"`` (default: ``"console"``).
+    - ``HYPERMEM_LOG_LEVEL``: ``"DEBUG" | "INFO" | "WARN" | "ERROR"`` (default: ``"INFO"``).
+
+    Example:
+        >>> logger = StructuredLogger(__name__)
+        >>> logger.info("Starting memory extraction", stage="1", task_id=task_id)
+        >>> logger.debug("Processing conversation", metadata={"conv_id": conv.id})
+        >>> logger.error("Failed to extract memory", exc_info=True)
+    """
+
+    def __init__(
+        self,
+        name: str,
+        level: Optional["LogLevel"] = None,
+        json_output: Optional[bool] = None,
+    ) -> None:
+        resolved_level = level or LogLevel[os.environ.get("HYPERMEM_LOG_LEVEL", "INFO").upper()]
+        if json_output is None:
+            json_output = os.environ.get("HYPERMEM_LOG_FORMAT", "console").lower() == "json"
+
+        self._logger = logging.getLogger(name)
+        self._logger.setLevel(resolved_level.value)
+
+        # Reconfigure handlers if the requested format differs from what's attached,
+        # so callers can switch modes (e.g. in tests) without leaking handlers.
+        desired_formatter_cls = JSONFormatter if json_output else _ConsoleContextFormatter
+        has_desired_handler = any(
+            isinstance(getattr(h, "formatter", None), desired_formatter_cls)
+            for h in self._logger.handlers
+        )
+        if not has_desired_handler:
+            for h in list(self._logger.handlers):
+                self._logger.removeHandler(h)
+            handler = logging.StreamHandler(sys.stdout)
+            handler.setLevel(resolved_level.value)
+            if json_output:
+                handler.setFormatter(JSONFormatter())
+            else:
+                handler.setFormatter(
+                    _ConsoleContextFormatter(
+                        "%(asctime)s - %(name)s - %(levelname)s - %(message)s",
+                        datefmt="%Y-%m-%d %H:%M:%S",
+                    )
+                )
+            self._logger.addHandler(handler)
+
+    def log(
+        self,
+        level: LogLevel,
+        message: str,
+        stage: Optional[str] = None,
+        task_id: Optional[str] = None,
+        metadata: Optional[dict[str, Any]] = None,
+        exc_info: bool = False,
+        **kwargs: Any,
+    ) -> None:
+        """Emit a structured log entry with pipeline context.
+
+        Extra keyword arguments are folded into ``metadata`` so call sites can
+        pass ad-hoc fields (e.g. ``logger.info("done", conv_id=conv_id)``)
+        without constructing a dict by hand.
+        """
+        if kwargs:
+            metadata = {**(metadata or {}), **kwargs}
+        self._logger.log(
+            level.value,
+            message,
+            exc_info=exc_info,
+            extra={"stage": stage, "task_id": task_id, "metadata": metadata},
+        )
+
+    def debug(self, msg: str, **kwargs: Any) -> None:
+        self.log(LogLevel.DEBUG, msg, **kwargs)
+
+    def info(self, msg: str, **kwargs: Any) -> None:
+        self.log(LogLevel.INFO, msg, **kwargs)
+
+    def warn(self, msg: str, **kwargs: Any) -> None:
+        self.log(LogLevel.WARN, msg, **kwargs)
+
+    def error(self, msg: str, exc_info: bool = False, **kwargs: Any) -> None:
+        self.log(LogLevel.ERROR, msg, exc_info=exc_info, **kwargs)
 

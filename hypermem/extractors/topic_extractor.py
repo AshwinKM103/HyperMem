@@ -1,24 +1,60 @@
-"""
-Topic Extractor (Retrieval-based) - Four-stage extraction pipeline
+"""Topic extractor — stage 2 of the HyperMem write path.
 
-Core concept: A topic represents "the same scenario", not a simple similarity aggregation.
+This module folds each new episode into the topic structure. A topic represents "the same
+ongoing scenario", not a similarity cluster: two episodes belong together because they continue
+the same activity, which is why matching is delegated to an LLM rather than to a distance
+threshold. The module also produces the L2 hyperedge that links a topic's episodes with
+narrative roles and weights.
 
-Stage 1: Episode similarity detection (retrieval-based)
-- Uses retrieval algorithms (BM25/Embedding) to find historical episodes similar to the new episode
-- Output: List of similar episodes (with scores)
+A call takes a `TopicExtractRequest` carrying the `new_episode`, the `history_episode_list`
+(prior episodes, used to resolve members when rebuilding a hyperedge), and `existing_topics`
+(every topic seen so far). The caller owns that topic set and carries it forward across calls.
+The return is `(TopicExtractResult | None, list[EpisodeHyperedgeExtractResult])`, where
+`TopicExtractResult.action` is either `"create_new"` or `"update_existing"`, and each
+`EpisodeHyperedgeExtractResult` carries an `EpisodeHyperedge` whose `relation` maps episode IDs
+to `EpisodeRole` values and whose `weights` maps them to importance scores.
 
-Stage 2: Topic similarity detection (retrieval-based)
-- Uses retrieval algorithms to find existing topics related to the new episode
-- Output: List of similar topics (with scores)
+Every stage is LLM-backed, driven by prompts from `hypermem.prompts.topic_prompts`
+(`TOPIC_MATCH_PROMPT`, `TOPIC_EXTRACTION_PROMPT`, `TOPIC_UPDATE_PROMPT`,
+`EPISODE_ROLE_WEIGHT_ASSIGNMENT_PROMPT`), with `EpisodeHyperedge` and `EpisodeRole` coming from
+`hypermem.structure`.
 
-Stage 3: Topic extraction/update (using LLM)
-- Case 1: No similar episodes -> Create a new topic
-- Case 2.1: Similar episodes found, no similar topics -> Create a new topic
-- Case 2.2: Similar episodes found, similar topics found -> Update the topic
+CURRENT PIPELINE
+    1. Match the new episode against existing topics via batched LLM calls
+       (`topic_match_batch_size` topics per call). Matching is many-to-many.
+    2. No match, or no existing topics, creates a topic; otherwise every matched topic is
+       updated to absorb the episode.
+    3. For each affected topic, assign episode roles and weights and build the hyperedge.
 
-Stage 4: Episode role and weight assignment (using LLM)
-- Assign roles and importance weights to each episode in the topic
-- Build episode hyperedge (EpisodeHyperedge)
+ORDER DEPENDENCE
+    Unlike `FactExtractor`, this stage cannot be parallelised across episodes: the result of
+    each call depends on the topics created by preceding calls. Episodes must be processed in
+    a stable order for runs to be reproducible.
+
+KNOWN GAP (ADR 0004 G1)
+    Paper §3.2.2 specifies a lexical and semantic pre-filter over candidate topics before LLM
+    matching. That pre-filter is not implemented; matching is O(n_topics) LLM calls. The
+    `SimilarEpisode`, `SimilarTopic`, `SimilarEpisodeResult` and `SimilarTopicResult`
+    dataclasses below, and the `similar_episode_result` / `similar_topic_result` fields of
+    `TopicExtractResult`, are scaffolding for that work: on the current code path they are
+    always `None`. This is a cost gap, not a correctness or ranking gap.
+
+Example:
+    Episodes must be folded in one at a time, carrying topics forward::
+
+        extractor = TopicExtractor(llm_provider=provider, topic_match_batch_size=10)
+        topics: dict[str, Topic] = {}
+        for index, episode in enumerate(episodes):
+            result, hyperedges = await extractor.extract_topic(
+                TopicExtractRequest(
+                    history_episode_list=episodes[:index],
+                    new_episode=episode,
+                    existing_topics=list(topics.values()),
+                )
+            )
+            if result:
+                for topic in result.topics:
+                    topics[topic.topic_id] = topic   # create_new and update both land here
 """
 
 import json
@@ -42,9 +78,9 @@ from hypermem.prompts.topic_prompts import (
 )
 from hypermem.structure import EpisodeHyperedge, EpisodeRole
 from hypermem.types import Episode, Topic
-from hypermem.utils.logger import get_logger
+from hypermem.utils.logger import StructuredLogger
 
-logger = get_logger(__name__)
+logger = StructuredLogger(__name__)
 
 
 @dataclass
@@ -206,8 +242,49 @@ class EpisodeHyperedgeExtractResult:
 
 
 class TopicExtractor:
-    """
-    Topic Extractor — Four-stage extraction pipeline using retrieval-augmented topic detection.
+    """Groups episodes into topics and builds the L2 episode hyperedge.
+
+    Stage 2 sits between `ConvEpisodeExtractor` and `FactExtractor` and yields two distinct
+    products, both required downstream. Topics (`Topic.episode_ids`) tell `FactExtractor` which
+    episodes to mine together, enabling cross-episode fact merging. Episode hyperedges become
+    the L2-to-L3 connection in the hypergraph; without one, `HypergraphExtractor` drops the
+    topic node entirely with a warning.
+
+    Matching is prompted rather than thresholded because topic membership is a judgement about
+    narrative continuity, not embedding proximity. Two episodes about "the trip" may share
+    little vocabulary; two about unrelated birthdays may share a lot. Matching is batched for
+    cost and is many-to-many — one episode can legitimately extend several concurrent topics,
+    and all matched topics are updated:
+
+    ================================  =================================================
+    Condition                         Behaviour
+    ================================  =================================================
+    No `existing_topics`              Create a topic from the new episode.
+    Matched no topic                  Create a topic from the new episode.
+    Matched one or more topics        Update each; rebuild each one's hyperedge.
+    Creation or update returned None  Return `(None, [])`; the episode is dropped.
+    ================================  =================================================
+
+    `_build_episode_hyperedge` asks the LLM to label every member episode with an `EpisodeRole`
+    (`initiating`, `developing`, `climax`, `concluding`, `recurring`, `background`,
+    `key_moment`, `transition`), assign it a weight, and score the topic's overall coherence.
+    Unlabelled episodes fall back to `DEVELOPING` with weight 0.5, so a partial LLM response
+    degrades weighting rather than failing the topic. The hyperedge ID is derived
+    deterministically as `episode_hyperedge_{topic_uuid}`, so a topic's hyperedge is stable
+    across rebuilds and later rebuilds overwrite earlier ones.
+
+    Attributes:
+        llm_provider: Provider used for matching, creation, update and role assignment.
+        topic_match_batch_size: Topics compared per matching call. Larger batches cut call
+            count but lengthen prompts and can degrade matching precision.
+        topic_match_confidence_threshold: Minimum LLM-reported confidence for a match to
+            count even when the binary `match` flag is true. Default 0.6 is a starting value
+            pending tuning against LoCoMo, not a paper-specified constant (ADR 0004 G2).
+
+    Note:
+        `stage2_hypergraph_extraction.py` calls the private `_extract_new_topic` and
+        `_build_episode_hyperedge` directly to seed the first topic, bypassing
+        `extract_topic`. Treat those two methods as semi-public until that is refactored.
     """
 
     def __init__(
@@ -339,16 +416,16 @@ class TopicExtractor:
             episodes=episodes_text, episode_count=len(episode_list)
         )
 
-        print("\n" + "=" * 80)
-        print("[Stage 3] LLM Input - Create New Topic")
-        print("=" * 80)
+        logger.info("\n" + "=" * 80)
+        logger.info("[Stage 3] LLM Input - Create New Topic")
+        logger.info("=" * 80)
         max_display_length = 1000
         if len(prompt) > max_display_length:
-            print(prompt[:max_display_length])
-            print(f"\n... (truncated, total length: {len(prompt)} characters)")
+            logger.info(prompt[:max_display_length])
+            logger.info(f"\n... (truncated, total length: {len(prompt)} characters)")
         else:
-            print(prompt)
-        print("=" * 80)
+            logger.info(prompt)
+        logger.info("=" * 80)
 
         attempt = 0
         last_feedback = None
@@ -370,11 +447,11 @@ class TopicExtractor:
                     current_prompt, response_format={"type": "json_object"}
                 )
 
-                print("\n" + "=" * 80)
-                print(f"[Stage 3] LLM Output (attempt {attempt})")
-                print("=" * 80)
-                print(resp)
-                print("=" * 80)
+                logger.info("\n" + "=" * 80)
+                logger.info(f"[Stage 3] LLM Output (attempt {attempt})")
+                logger.info("=" * 80)
+                logger.info(resp)
+                logger.info("=" * 80)
 
                 # JSON mode should guarantee valid JSON; use json_repair as fallback
                 try:
@@ -425,13 +502,13 @@ class TopicExtractor:
                 )
 
                 logger.info(f"[Stage3] Created new topic: {topic.title} (attempt {attempt})")
-                print(f"  ✓ New topic extraction validation passed (attempt {attempt})")
+                logger.info(f"  ✓ New topic extraction validation passed (attempt {attempt})")
 
                 return topic
 
             except (json.JSONDecodeError, ValueError, Exception) as e:
-                print(f"  Attempt {attempt} failed: {type(e).__name__}")
-                print(f"  Error details: {str(e)}")
+                logger.error(f"  Attempt {attempt} failed: {type(e).__name__}")
+                logger.error(f"  Error details: {str(e)}")
 
                 if isinstance(e, json.JSONDecodeError):
                     last_feedback = 'JSON parsing failed. Please provide valid JSON format with the following structure:\n{\n  "title": "...",\n  "summary": "...",\n  "keywords": [...]\n}'
@@ -473,16 +550,16 @@ class TopicExtractor:
 
         prompt = TOPIC_UPDATE_PROMPT.format(existing_topic=topic_text, new_episode=episode_text)
 
-        print("\n" + "=" * 80)
-        print(f"[Stage 3] LLM Input - Update Topic {topic.topic_id}")
-        print("=" * 80)
+        logger.info("\n" + "=" * 80)
+        logger.info(f"[Stage 3] LLM Input - Update Topic {topic.topic_id}")
+        logger.info("=" * 80)
         max_display_length = 1000
         if len(prompt) > max_display_length:
-            print(prompt[:max_display_length])
-            print(f"\n... (truncated, total length: {len(prompt)} characters)")
+            logger.info(prompt[:max_display_length])
+            logger.info(f"\n... (truncated, total length: {len(prompt)} characters)")
         else:
-            print(prompt)
-        print("=" * 80)
+            logger.info(prompt)
+        logger.info("=" * 80)
 
         attempt = 0
         last_feedback = None
@@ -504,11 +581,11 @@ class TopicExtractor:
                     current_prompt, response_format={"type": "json_object"}
                 )
 
-                print("\n" + "=" * 80)
-                print(f"[Stage 3] LLM Output - Topic {topic.topic_id} (attempt {attempt})")
-                print("=" * 80)
-                print(resp)
-                print("=" * 80)
+                logger.info("\n" + "=" * 80)
+                logger.info(f"[Stage 3] LLM Output - Topic {topic.topic_id} (attempt {attempt})")
+                logger.info("=" * 80)
+                logger.info(resp)
+                logger.info("=" * 80)
 
                 # JSON mode should guarantee valid JSON; use json_repair as fallback
                 try:
@@ -554,13 +631,13 @@ class TopicExtractor:
                 )
 
                 logger.info(f"[Stage3] Updated topic: {updated_topic.title} (attempt {attempt})")
-                print(f"  ✓ Topic update validation passed (attempt {attempt})")
+                logger.info(f"  ✓ Topic update validation passed (attempt {attempt})")
 
                 return updated_topic
 
             except (json.JSONDecodeError, ValueError, Exception) as e:
-                print(f"  Attempt {attempt} failed: {type(e).__name__}")
-                print(f"  Error details: {str(e)}")
+                logger.error(f"  Attempt {attempt} failed: {type(e).__name__}")
+                logger.error(f"  Error details: {str(e)}")
 
                 if isinstance(e, json.JSONDecodeError):
                     last_feedback = 'JSON parsing failed. Please provide valid JSON format with the following structure:\n{\n  "title": "...",\n  "summary": "...",\n  "keywords": [...]\n}'
@@ -579,7 +656,7 @@ class TopicExtractor:
     ) -> EpisodeHyperedgeExtractResult:
         """Build episode hyperedge (includes Stage 4)"""
         if not episodes:
-            logger.warning("[Stage4] No episodes, returning empty hyperedge")
+            logger.warn("[Stage4] No episodes, returning empty hyperedge")
             return EpisodeHyperedgeExtractResult(topic_id=topic.topic_id, episode_hyperedge=None)
 
         role_weight_result = await self._assign_episode_roles_and_weights(topic, episodes)
@@ -722,16 +799,16 @@ class TopicExtractor:
             topic_content=topic_text, episodes=episodes_text
         )
 
-        print("\n" + "=" * 80)
-        print("[Stage 4] LLM Input - Episode Role and Weight Assignment")
-        print("=" * 80)
+        logger.info("\n" + "=" * 80)
+        logger.info("[Stage 4] LLM Input - Episode Role and Weight Assignment")
+        logger.info("=" * 80)
         max_display_length = 1000
         if len(prompt) > max_display_length:
-            print(prompt[:max_display_length])
-            print(f"\n... (truncated, total length: {len(prompt)} characters)")
+            logger.info(prompt[:max_display_length])
+            logger.info(f"\n... (truncated, total length: {len(prompt)} characters)")
         else:
-            print(prompt)
-        print("=" * 80)
+            logger.info(prompt)
+        logger.info("=" * 80)
 
         attempt = 0
         last_feedback = None
@@ -753,11 +830,11 @@ class TopicExtractor:
                     current_prompt, response_format={"type": "json_object"}
                 )
 
-                print("\n" + "=" * 80)
-                print(f"[Stage 4] LLM Output (attempt {attempt})")
-                print("=" * 80)
-                print(resp)
-                print("=" * 80)
+                logger.info("\n" + "=" * 80)
+                logger.info(f"[Stage 4] LLM Output (attempt {attempt})")
+                logger.info("=" * 80)
+                logger.info(resp)
+                logger.info("=" * 80)
 
                 # JSON mode should guarantee valid JSON; use json_repair as fallback
                 try:
@@ -785,7 +862,7 @@ class TopicExtractor:
                     try:
                         role = EpisodeRole(role_str)
                     except ValueError:
-                        logger.warning(
+                        logger.warn(
                             f"[Stage4] Unknown role type: {role_str}, using default value developing"
                         )
                         role = EpisodeRole.DEVELOPING
@@ -817,7 +894,7 @@ class TopicExtractor:
                 logger.info(
                     f"[Stage4] Completed role and weight assignment - {len(episode_roles)} episodes (attempt {attempt})"
                 )
-                print(
+                logger.info(
                     f"  ✓ Episode role/weight assignment validation passed (including bidirectional link verification) (attempt {attempt})"
                 )
 
@@ -829,8 +906,8 @@ class TopicExtractor:
                 )
 
             except (json.JSONDecodeError, ValueError, Exception) as e:
-                print(f"  Attempt {attempt} failed: {type(e).__name__}")
-                print(f"  Error details: {str(e)}")
+                logger.error(f"  Attempt {attempt} failed: {type(e).__name__}")
+                logger.error(f"  Error details: {str(e)}")
 
                 valid_roles_str = ", ".join([role.value for role in EpisodeRole])
                 if isinstance(e, json.JSONDecodeError):
@@ -920,14 +997,34 @@ class TopicExtractor:
     async def extract_topic(
         self, request: TopicExtractRequest
     ) -> tuple[TopicExtractResult | None, list[EpisodeHyperedgeExtractResult]]:
-        """
-        Topic extraction pipeline: LLM-based topic matching → create or update.
+        """Assign the new episode to a topic, creating or updating as needed.
+
+        WHAT IT EXTRACTS
+            A topic grouping (title, summary, keywords, member `episode_ids`) plus one
+            `EpisodeHyperedge` per affected topic, carrying per-episode narrative roles,
+            per-episode weights and a topic coherence score.
+
+        HOW IT FEEDS THE NEXT STAGE
+            `Topic.episode_ids` is the selector `FactExtractor` uses to gather the episodes it
+            mines together — that grouping is what makes cross-episode fact merging possible.
+            The returned hyperedges pass untouched to
+            `HypergraphExtractor.build_hypergraph(episode_hyperedge_results=...)`, keyed by
+            `topic_id`; a topic arriving there without a hyperedge is skipped.
 
         Args:
-            request: Topic extraction request
+            request: New episode, prior episodes, and all topics seen so far. The caller must
+                carry `existing_topics` forward across calls — this extractor is stateless.
 
         Returns:
-            (TopicExtractResult, List[EpisodeHyperedgeExtractResult]) tuple
+            `(TopicExtractResult, list[EpisodeHyperedgeExtractResult])`. `action` is
+            `"create_new"` or `"update_existing"`. Returns `(None, [])` when topic creation or
+            every update returned None, in which case the episode joins no topic and its facts
+            are never mined.
+
+        Note:
+            On the update path, member episodes are resolved from `history_episode_list`; an
+            episode referenced by `topic.episode_ids` but absent from that list is silently
+            omitted from the rebuilt hyperedge. Pass the full history to avoid losing links.
         """
         logger.info("[TopicExtractor] Starting topic extraction")
 
@@ -953,7 +1050,7 @@ class TopicExtractor:
             episode=request.new_episode, existing_topics=request.existing_topics
         )
         logger.info(f"LLM matched {len(matched_topic_ids)} topics: {matched_topic_ids}")
-        print(
+        logger.info(
             f"  [Topic Match] Episode matched {len(matched_topic_ids)}/{len(request.existing_topics)} topics"
         )
 

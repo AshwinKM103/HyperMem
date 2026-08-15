@@ -11,12 +11,9 @@ from __future__ import annotations
 import asyncio
 import json
 import os
-import sys
 from pathlib import Path
 from time import time
 from typing import Any
-
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 
 import pandas as pd
 from openai import AsyncOpenAI
@@ -36,8 +33,10 @@ from hypermem.prompts.answer_prompts import (
     ANSWER_PROMPT_NEMORI,
     ANSWER_PROMPT_NEMORI_COT,
 )
+from hypermem.utils.logger import StructuredLogger
 
 console = Console()
+logger = StructuredLogger(__name__)
 
 
 async def locomo_response(
@@ -89,19 +88,19 @@ async def locomo_response(
                     result = parts[1].strip()
                 else:
                     # If "FINAL ANSWER:" is not found, log a warning and retry
-                    print(f"Warning: 'FINAL ANSWER:' not found in response (attempt {i+1}/{experiment_config.llm_max_retries})")
-                    print(f"Response preview: {result[:200]}...")
+                    logger.warn(f"Warning: 'FINAL ANSWER:' not found in response (attempt {i+1}/{experiment_config.llm_max_retries})")
+                    logger.info(f"Response preview: {result[:200]}...")
                     continue
             if result == "":
                 continue
             break
         except Exception as e:
-            print(f"Error (attempt {i+1}/{experiment_config.llm_max_retries}): {e}")
+            logger.error(f"Error (attempt {i+1}/{experiment_config.llm_max_retries}): {e}")
             continue
     
     # If all retries fail, log a warning
     if result == "":
-        print(f"ERROR: All {experiment_config.llm_max_retries} attempts failed. Returning empty string.")
+        logger.error(f"ERROR: All {experiment_config.llm_max_retries} attempts failed. Returning empty string.")
     
     return result, token_usage
 
@@ -143,9 +142,9 @@ async def process_qa(
 
 
 async def main(search_path: str | Path, save_path: str | Path) -> None:
-    console.print("\n[bold cyan]" + "="*80 + "[/bold cyan]")
-    console.print("[bold cyan]Stage 5: Response Generation[/bold cyan]")
-    console.print("[bold cyan]" + "="*80 + "[/bold cyan]\n")
+    logger.info("\n" + "="*80 + "")
+    logger.info("Stage 5: Response Generation")
+    logger.info("" + "="*80 + "\n")
     
     llm_config = ExperimentConfig.llm_config["openai"]
     experiment_config = ExperimentConfig()
@@ -159,8 +158,8 @@ async def main(search_path: str | Path, save_path: str | Path) -> None:
 
     num_users = 10
     
-    console.print(f"[bold]Number of conversations:[/bold] {num_users}")
-    console.print(f"[bold]Answer type:[/bold] {experiment_config.answer_type}\n")
+    logger.info(f"Number of conversations: {num_users}")
+    logger.info(f"Answer type: {experiment_config.answer_type}\n")
 
     all_responses = {}
     
@@ -187,7 +186,7 @@ async def main(search_path: str | Path, save_path: str | Path) -> None:
             if matching_result:
                 matched_pairs.append((qa, matching_result))
             else:
-                console.print(f"[yellow][!] Conversation {group_idx}: No matching search result found - {question[:50]}...[/yellow]")
+                logger.warn(f"[!] Conversation {group_idx}: No matching search result found - {question[:50]}...")
         
         all_groups_data.append((group_idx, group_id, matched_pairs))
     
@@ -265,11 +264,11 @@ async def main(search_path: str | Path, save_path: str | Path) -> None:
                 all_responses[group_id] = responses
                 all_token_usages[group_id] = token_usages
             elif isinstance(result, Exception):
-                console.print(f"[red][X] Processing exception: {result}[/red]")
+                logger.error(f"[X] Processing exception: {result}")
 
     os.makedirs("data", exist_ok=True)
 
-    console.print(f"\n[bold]Saving response results to:[/bold] {save_path}")
+    logger.info(f"\nSaving response results to: {save_path}")
     with open(save_path, "w", encoding="utf-8") as f:
         json.dump(all_responses, f, indent=2, ensure_ascii=False)
 
@@ -358,8 +357,8 @@ async def main(search_path: str | Path, save_path: str | Path) -> None:
             json.dump(conv_stats_data, f, ensure_ascii=False, indent=2)
     
     # Print token statistics
-    console.print("\n[bold yellow]Token Usage:[/bold yellow]")
-    console.print(f"  prompt={total_response_token_stats['prompt_tokens']:,}, "
+    logger.info("\nToken Usage:")
+    logger.info(f"  prompt={total_response_token_stats['prompt_tokens']:,}, "
                   f"completion={total_response_token_stats['completion_tokens']:,}, "
                   f"total={total_response_token_stats['total_tokens']:,}, "
                   f"calls={total_response_token_stats['call_count']}")
@@ -405,10 +404,10 @@ async def main(search_path: str | Path, save_path: str | Path) -> None:
     with open(summary_file, "w", encoding="utf-8") as f:
         json.dump(summary_data, f, ensure_ascii=False, indent=2)
     
-    console.print(f"[dim]Token statistics updated to: {token_stats_dir}[/dim]")
+    logger.debug(f"Token statistics updated to: {token_stats_dir}")
 
-    console.print("[bold green][SUCCESS] Response generation completed![/bold green]")
-    console.print("[bold cyan]" + "="*80 + "[/bold cyan]\n")
+    logger.info("[SUCCESS] Response generation completed!")
+    logger.info("" + "="*80 + "\n")
 
 
 if __name__ == "__main__":

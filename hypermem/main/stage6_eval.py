@@ -11,7 +11,6 @@ import os
 
 os.environ["HF_ENDPOINT"] = "https://hf-mirror.com"
 import re
-import sys
 import time
 import traceback
 from pathlib import Path
@@ -37,11 +36,11 @@ from rouge_score import rouge_scorer
 from scipy.spatial.distance import cosine
 from sentence_transformers import SentenceTransformer
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
-
 from hypermem.config import ExperimentConfig
+from hypermem.utils.logger import StructuredLogger
 
 console = Console()
+logger = StructuredLogger(__name__)
 
 logging.basicConfig(level=logging.CRITICAL)
 transformers.logging.set_verbosity_error()
@@ -50,16 +49,16 @@ transformers.logging.set_verbosity_error()
 try:
     nltk.download("wordnet", quiet=True)
     nltk.download("punkt", quiet=True)
-    print("NLTK resources downloaded successfully.")
+    logger.info("NLTK resources downloaded successfully.")
 except Exception as e:
-    print(f"Warning: Failed to download NLTK resources: {e}")
+    logger.error(f"Warning: Failed to download NLTK resources: {e}")
 
 try:
     sentence_model_name = "Qwen/Qwen3-Embedding-0.6B"
     # sentence_model = SentenceTransformer(sentence_model_name)
-    print(f"SentenceTransformer model : {sentence_model_name} loaded successfully.")
+    logger.info(f"SentenceTransformer model : {sentence_model_name} loaded successfully.")
 except Exception as e:
-    print(f"Failed to load SentenceTransformer model: {e}")
+    logger.error(f"Failed to load SentenceTransformer model: {e}")
     sentence_model = None
 
 
@@ -151,7 +150,7 @@ async def locomo_grader(llm_client, question: str, gold_answer: str, response: s
             # If not the last retry, wait and retry (exponential backoff)
             if attempt < max_retries - 1:
                 wait_time = (2 ** attempt) * 0.5  # 0.5s, 1s, 2s, 4s, 8s
-                console.print(f"[yellow]  API call error (attempt {attempt + 1}/{max_retries}): {type(e).__name__}: {e}[/yellow]")
+                logger.warn(f"  API call error (attempt {attempt + 1}/{max_retries}): {type(e).__name__}: {e}")
                 await asyncio.sleep(wait_time)
             continue
     
@@ -168,7 +167,7 @@ def calculate_rouge_scores(gold_answer, response):
         metrics["rouge2_f"] = rouge_scores["rouge2"].fmeasure
         metrics["rougeL_f"] = rouge_scores["rougeL"].fmeasure
     except Exception as e:
-        print(f"Failed to calculate ROUGE scores: {e}")
+        logger.error(f"Failed to calculate ROUGE scores: {e}")
     return metrics
 
 
@@ -186,7 +185,7 @@ def calculate_bleu_scores(gold_tokens, response_tokens):
     except ZeroDivisionError:
         pass
     except Exception as e:
-        print(f"Failed to calculate BLEU scores: {e}")
+        logger.error(f"Failed to calculate BLEU scores: {e}")
 
     return metrics
 
@@ -195,7 +194,7 @@ def calculate_meteor_score(gold_tokens, response_tokens):
     try:
         return meteor_score([gold_tokens], response_tokens)
     except Exception as e:
-        print(f"Failed to calculate METEOR score: {e}")
+        logger.error(f"Failed to calculate METEOR score: {e}")
         return 0.0
 
 
@@ -210,7 +209,7 @@ def calculate_semantic_similarity(gold_answer, response):
         response_embedding = sentence_model.encode([response], show_progress_bar=False)[0]
         return 1 - cosine(gold_embedding, response_embedding)
     except Exception as e:
-        print(f"Failed to calculate semantic similarity: {e}")
+        logger.error(f"Failed to calculate semantic similarity: {e}")
         return 0.0
 
 
@@ -229,7 +228,7 @@ def calculate_f1_score(gold_tokens, response_tokens):
             return 2 * precision * recall / (precision + recall)
         return 0.0
     except Exception as e:
-        print(f"Failed to calculate F1 score: {e}")
+        logger.error(f"Failed to calculate F1 score: {e}")
         return 0.0
 
 
@@ -339,12 +338,30 @@ async def process_single_group(group_id, group_responses, oai_client, options, n
         
         return result
     except Exception as e:
-        console.print(f"[red][X] Conversation {group_id}: Evaluation failed - {type(e).__name__}: {e}[/red]")
-        console.print(f"[red]    Full stack trace:[/red]")
-        console.print(f"[dim]{traceback.format_exc()}[/dim]")
+        logger.error(f"[X] Conversation {group_id}: Evaluation failed - {type(e).__name__}: {e}")
+        logger.error(f"    Full stack trace:")
+        logger.debug(f"{traceback.format_exc()}")
         if progress and task_id is not None:
             progress.update(task_id, status="[red]Failed[/red]")
         return group_id, []
+
+
+def _count_run_judgments(all_grades: dict, judgment_key: str) -> tuple[int, int]:
+    """
+    Count correct and total judgments for one evaluation round across all groups.
+
+    Returns (correct_count, total_count) for the given `judgment_key` (e.g.
+    "judgment_3"), scanning every response in every group.
+    """
+    correct_count = 0
+    total_count = 0
+    for group in all_grades.values():
+        for response in group:
+            if judgment_key in response["llm_judgments"]:
+                if response["llm_judgments"][judgment_key]:
+                    correct_count += 1
+                total_count += 1
+    return correct_count, total_count
 
 
 async def main():
@@ -356,11 +373,11 @@ async def main():
     options = ["lexical", "semantic"]
     max_workers = 10
 
-    console.print("\n[bold cyan]" + "="*80 + "[/bold cyan]")
-    console.print(f"[bold cyan]Stage 6: LoCoMo Evaluation ({frame}, version: {version})[/bold cyan]")
-    console.print("[bold cyan]" + "="*80 + "[/bold cyan]\n")
-    console.print(f"[bold]Evaluation rounds:[/bold] {num_runs}")
-    console.print(f"[bold]Concurrency:[/bold] {max_workers}\n")
+    logger.info("\n" + "="*80 + "")
+    logger.info(f"Stage 6: LoCoMo Evaluation ({frame}, version: {version})")
+    logger.info("" + "="*80 + "\n")
+    logger.info(f"Evaluation rounds: {num_runs}")
+    logger.info(f"Concurrency: {max_workers}\n")
 
     # --- Path Setup ---
     results_dir = config.experiment_dir()
@@ -380,7 +397,7 @@ async def main():
         with open(response_path, encoding="utf-8") as file:
             locomo_responses = json.load(file)
     except FileNotFoundError:
-        console.print(f"[red][X] Response file not found: {response_path}[/red]")
+        logger.error(f"[X] Response file not found: {response_path}")
         return
 
     # --- Evaluation ---
@@ -390,7 +407,7 @@ async def main():
     total_responses_count = sum(
         len(locomo_responses.get(f"locomo_exp_user_{i}", [])) for i in range(num_users)
     )
-    console.print(f"[bold]Total responses:[/bold] {total_responses_count} (from {num_users} conversations)\n")
+    logger.info(f"Total responses: {total_responses_count} (from {num_users} conversations)\n")
 
     # Create semaphore for concurrency control
     semaphore = asyncio.Semaphore(max_workers)
@@ -424,7 +441,7 @@ async def main():
             group_id = f"locomo_exp_user_{group_idx}"
             group_responses = locomo_responses.get(group_id, [])
             if not group_responses:
-                console.print(f"  [yellow][!] Conversation {group_id}: No responses found[/yellow]")
+                logger.warn(f"  [!] Conversation {group_id}: No responses found")
                 continue
 
             active_users += 1
@@ -438,7 +455,7 @@ async def main():
             )
             all_groups_data.append((group_id, group_responses, task_id))
         
-        console.print(f"[bold]Active conversations:[/bold] {active_users}\n")
+        logger.info(f"Active conversations: {active_users}\n")
         
         # Create parallel tasks
         coroutines = [
@@ -455,12 +472,12 @@ async def main():
                 group_id, graded_responses = result
                 all_grades[group_id] = graded_responses
             elif isinstance(result, Exception):
-                console.print(f"[red][X] Processing exception: {type(result).__name__}: {result}[/red]")
-                console.print(f"[dim]{traceback.format_exception(type(result), result, result.__traceback__)}[/dim]")
+                logger.error(f"[X] Processing exception: {type(result).__name__}: {result}")
+                logger.debug(f"{traceback.format_exception(type(result), result, result.__traceback__)}")
 
-    console.print("\n[bold cyan]" + "="*80 + "[/bold cyan]")
-    console.print("[bold cyan]Evaluation Complete: Calculating Final Scores[/bold cyan]")
-    console.print("[bold cyan]" + "="*80 + "[/bold cyan]\n")
+    logger.info("\n" + "="*80 + "")
+    logger.info("Evaluation Complete: Calculating Final Scores")
+    logger.info("" + "="*80 + "\n")
 
     # --- Category Mapping ---
     # Category 1: Multi-Hop (multi-hop reasoning)
@@ -507,14 +524,9 @@ async def main():
     if num_runs > 0:
         for i in range(1, num_runs + 1):
             judgment_key = f"judgment_{i}"
-            current_run_correct_count = 0
-            current_run_total_count = 0
-            for group in all_grades.values():
-                for response in group:
-                    if judgment_key in response["llm_judgments"]:
-                        if response["llm_judgments"][judgment_key]:
-                            current_run_correct_count += 1
-                        current_run_total_count += 1
+            current_run_correct_count, current_run_total_count = _count_run_judgments(
+                all_grades, judgment_key
+            )
 
             if current_run_total_count > 0:
                 run_accuracy = current_run_correct_count / current_run_total_count
@@ -524,47 +536,47 @@ async def main():
             evaluated_count = current_run_total_count
 
     # --- Output LLM Judge results by category ---
-    console.print("[bold]LLM-as-a-Judge Results by Category:[/bold]\n")
-    console.print("-" * 60)
-    console.print(f"{'Category':<25} {'Correct':>10} {'Total':>10} {'Accuracy':>12}")
-    console.print("-" * 60)
+    logger.info("LLM-as-a-Judge Results by Category:\n")
+    logger.info("-" * 60)
+    logger.info(f"{'Category':<25} {'Correct':>10} {'Total':>10} {'Accuracy':>12}")
+    logger.info("-" * 60)
     
     # Output in order: Single-Hop, Multi-Hop, Temporal, Open Domain
     for cat in [4, 1, 2, 3]:
         stats = category_stats[cat]
         if stats["total"] > 0:
             accuracy = stats["correct"] / stats["total"] * 100
-            console.print(f"{category_names[cat]:<25} {stats['correct']:>10} {stats['total']:>10} {accuracy:>11.2f}%")
+            logger.info(f"{category_names[cat]:<25} {stats['correct']:>10} {stats['total']:>10} {accuracy:>11.2f}%")
         else:
-            console.print(f"{category_names[cat]:<25} {'N/A':>10} {0:>10} {'N/A':>12}")
+            logger.info(f"{category_names[cat]:<25} {'N/A':>10} {0:>10} {'N/A':>12}")
     
-    console.print("-" * 60)
+    logger.info("-" * 60)
     if overall_total > 0:
         overall_accuracy = overall_correct / overall_total * 100
-        console.print(f"{'Overall':<25} {overall_correct:>10} {overall_total:>10} {overall_accuracy:>11.2f}%")
-    console.print("-" * 60)
+        logger.info(f"{'Overall':<25} {overall_correct:>10} {overall_total:>10} {overall_accuracy:>11.2f}%")
+    logger.info("-" * 60)
     
     # --- Output detailed statistics ---
-    console.print("")
+    logger.info("")
     if evaluated_count > 0:
         mean_of_scores = np.mean(run_scores)
         std_of_scores = np.std(run_scores)
-        console.print(f"[bold green]LLM-as-a-Judge average score:[/bold green] {mean_of_scores:.4f}")
-        console.print(f"[bold]Standard deviation:[/bold] {std_of_scores:.4f}")
-        console.print(f"[bold]Evaluation details:[/bold] {num_runs} rounds of evaluation, {evaluated_count} questions total")
-        console.print(f"[bold]Per-round scores:[/bold] {[round(s, 4) for s in run_scores]}")
+        logger.info(f"LLM-as-a-Judge average score: {mean_of_scores:.4f}")
+        logger.info(f"Standard deviation: {std_of_scores:.4f}")
+        logger.info(f"Evaluation details: {num_runs} rounds of evaluation, {evaluated_count} questions total")
+        logger.info(f"Per-round scores: {[round(s, 4) for s in run_scores]}")
     else:
-        console.print("[yellow]No responses evaluated[/yellow]")
-        console.print("[yellow]LLM-as-a-Judge score: N/A (0/0)[/yellow]")
+        logger.warn("No responses evaluated")
+        logger.warn("LLM-as-a-Judge score: N/A (0/0)")
 
     # --- Save Results ---
     all_grades = convert_numpy_types(all_grades)
     with open(judged_path, "w", encoding="utf-8") as f:
         json.dump(all_grades, f, indent=2, ensure_ascii=False)
     
-    console.print(f"\n[bold]Saving detailed evaluation results to:[/bold] {judged_path}")
-    console.print("[bold green][SUCCESS] Evaluation completed![/bold green]")
-    console.print("[bold cyan]" + "="*80 + "[/bold cyan]\n")
+    logger.info(f"\nSaving detailed evaluation results to: {judged_path}")
+    logger.info("[SUCCESS] Evaluation completed!")
+    logger.info("" + "="*80 + "\n")
 
 
 if __name__ == "__main__":

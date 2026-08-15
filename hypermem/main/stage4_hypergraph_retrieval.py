@@ -23,7 +23,6 @@ from __future__ import annotations
 import asyncio
 import json
 import pickle
-import sys
 from collections import defaultdict
 from pathlib import Path
 from typing import Any
@@ -43,13 +42,13 @@ from rich.progress import (
     TimeRemainingColumn,
 )
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
-
 from hypermem.config import ExperimentConfig
 from hypermem.llm.embedding_provider import EmbeddingProvider
 from hypermem.llm.reranker_provider import RerankerProvider
+from hypermem.utils.logger import StructuredLogger
 
 console = Console()
+logger = StructuredLogger(__name__)
 
 # RRF (Reciprocal Rank Fusion) constant
 RRF_K = 60  # k value in the RRF formula, typically set to 60
@@ -119,8 +118,8 @@ def build_retrieval_template(input_type: str = "011") -> str:
     """
     # Parse input type
     if len(input_type) != 3 or not all(c in "01" for c in input_type):
-        console.print(
-            f"[yellow]Warning: Invalid input_type '{input_type}', using default '011'[/yellow]"
+        logger.warn(
+            f"Warning: Invalid input_type '{input_type}', using default '011'"
         )
         input_type = "011"
 
@@ -381,7 +380,7 @@ def search_with_bm25(
     tokenized_query = tokenize(query, stemmer, stop_words)
 
     if not tokenized_query:
-        print(f"Warning: Query is empty after tokenization for {doc_type}")
+        logger.warn(f"Warning: Query is empty after tokenization for {doc_type}")
         return []
 
     if isinstance(bm25, BM25Corpus):
@@ -641,7 +640,7 @@ def hierarchical_retrieval(
         episode_top_k = adaptive_config["episode_top_k"]
         fact_top_k = adaptive_config["fact_top_k"]
         initial_candidates = adaptive_config["initial_candidates"]
-        print(
+        logger.info(
             f"  [ADAPTIVE] Detected {question_type} type question, using adaptive config: topic={topic_top_k}, episode={episode_top_k}, fact={fact_top_k}"
         )
     else:
@@ -654,11 +653,11 @@ def hierarchical_retrieval(
     # Temporal enhancement detection
     is_temporal = config.temporal_enhancement and (question_type == "temporal")
     if is_temporal:
-        print("  [TEMPORAL] Temporal information enhancement enabled")
+        logger.info("  [TEMPORAL] Temporal information enhancement enabled")
 
     # === Layer 1: Retrieve relevant topics ===
 
-    print("  [Layer 1] Retrieving relevant topics...")
+    logger.info("  [Layer 1] Retrieving relevant topics...")
     retrieve_top_n = initial_candidates if config.use_reranker else topic_top_k
 
     # Select retrieval method based on retrieval type: keyword (BM25 only), vector (vector only), rrf (fusion)
@@ -693,7 +692,7 @@ def hierarchical_retrieval(
         topic_results = reciprocal_rank_fusion(
             [bm25_topic_results, emb_topic_results], top_n=retrieve_top_n
         )
-        print(
+        logger.info(
             f"    [RRF] Fused BM25({len(bm25_topic_results)}) + Vector({len(emb_topic_results)}) → {len(topic_results)}"
         )
         retrieval_log["layer1_topic"]["bm25"] = [
@@ -713,7 +712,7 @@ def hierarchical_retrieval(
             doc_type="topic",
             top_n=retrieve_top_n,
         )
-        print(f"    [Vector] Retrieved {len(topic_results)} topics")
+        logger.info(f"    [Vector] Retrieved {len(topic_results)} topics")
         retrieval_log["layer1_topic"]["emb"] = [
             (d.get("id", ""), float(round(s, 3))) for d, s in topic_results
         ]
@@ -721,7 +720,7 @@ def hierarchical_retrieval(
         topic_results = search_with_bm25(
             query=query, bm25=bm25, docs=docs, doc_type="topic", top_n=retrieve_top_n
         )
-        print(f"    [BM25] Retrieved {len(topic_results)} topics")
+        logger.info(f"    [BM25] Retrieved {len(topic_results)} topics")
         retrieval_log["layer1_topic"]["bm25"] = [
             (d.get("id", ""), float(round(s, 3))) for d, s in topic_results
         ]
@@ -741,7 +740,7 @@ def hierarchical_retrieval(
                 (d.get("id", ""), float(round(s, 3))) for d, s in topic_results
             ]
         except Exception as e:
-            print(f"    [WARNING] Reranker failed, using original results: {e}")
+            logger.error(f"    [WARNING] Reranker failed, using original results: {e}")
             topic_results = topic_results[:topic_top_k]
     else:
         topic_results = topic_results[:topic_top_k]
@@ -755,27 +754,27 @@ def hierarchical_retrieval(
 
     results["topics"] = topic_results
     relevant_topic_ids = {topic_data["id"] for topic_data, _ in topic_results}
-    print(f"    Found {len(relevant_topic_ids)} relevant topics")
+    logger.info(f"    Found {len(relevant_topic_ids)} relevant topics")
 
     if not relevant_topic_ids:
-        print("    Warning: No relevant topics found, skipping subsequent retrieval")
+        logger.warn("    Warning: No relevant topics found, skipping subsequent retrieval")
         results["retrieval_log"] = retrieval_log
         return results
 
     # === Layer 2: Get connected episodes from relevant topics ===
     # Optimization: skip episode retrieval if neither episode nor fact output is needed
     if not need_episode_output and not need_fact_output:
-        print(f"  [Layer 2] Skipping episode retrieval (output_type={output_type})")
-        print(f"  [Layer 3] Skipping fact retrieval (output_type={output_type})")
+        logger.info(f"  [Layer 2] Skipping episode retrieval (output_type={output_type})")
+        logger.info(f"  [Layer 3] Skipping fact retrieval (output_type={output_type})")
         return results
 
-    print("  [Layer 2] Retrieving episodes from relevant topics...")
+    logger.info("  [Layer 2] Retrieving episodes from relevant topics...")
     connected_episodes = get_connected_episodes(relevant_topic_ids, hypergraph)
-    print(f"    Found {len(connected_episodes)} episodes via hyperedge connections")
+    logger.info(f"    Found {len(connected_episodes)} episodes via hyperedge connections")
     retrieval_log["layer2_episode"]["connected_count"] = len(connected_episodes)
 
     if not connected_episodes:
-        print("    Warning: No connected episodes found, skipping fact retrieval")
+        logger.warn("    Warning: No connected episodes found, skipping fact retrieval")
         results["retrieval_log"] = retrieval_log
         return results
 
@@ -838,7 +837,7 @@ def hierarchical_retrieval(
         episode_results = reciprocal_rank_fusion(
             [bm25_episode_results, emb_episode_results], top_n=episode_retrieve_top_n
         )
-        print(
+        logger.info(
             f"    [RRF] Fused BM25({len(bm25_episode_results)}) + Vector({len(emb_episode_results)}) → {len(episode_results)}"
         )
         retrieval_log["layer2_episode"]["bm25"] = [
@@ -852,13 +851,13 @@ def hierarchical_retrieval(
         ]
     elif use_emb and emb_index:
         episode_results = search_episodes_emb()
-        print(f"    [Vector] Retrieved {len(episode_results)} episodes")
+        logger.info(f"    [Vector] Retrieved {len(episode_results)} episodes")
         retrieval_log["layer2_episode"]["emb"] = [
             (d.get("id", "")[:25], float(round(s, 3))) for d, s in episode_results[:20]
         ]
     else:
         episode_results = search_episodes_bm25()
-        print(f"    [BM25] Retrieved {len(episode_results)} episodes")
+        logger.info(f"    [BM25] Retrieved {len(episode_results)} episodes")
         retrieval_log["layer2_episode"]["bm25"] = [
             (d.get("id", "")[:25], float(round(s, 3))) for d, s in episode_results[:20]
         ]
@@ -878,7 +877,7 @@ def hierarchical_retrieval(
                 (d.get("id", "")[:25], float(round(s, 3))) for d, s in episode_results
             ]
         except Exception as e:
-            print(f"    [WARNING] Episode reranker failed, using original results: {e}")
+            logger.error(f"    [WARNING] Episode reranker failed, using original results: {e}")
             episode_results = episode_results[:episode_top_k]
     else:
         episode_results = episode_results[:episode_top_k]
@@ -892,26 +891,26 @@ def hierarchical_retrieval(
 
     results["episodes"] = episode_results
     relevant_episode_ids = {episode_data["id"] for episode_data, _ in episode_results}
-    print(f"    Retrieved {len(relevant_episode_ids)} relevant episodes")
+    logger.info(f"    Retrieved {len(relevant_episode_ids)} relevant episodes")
 
     if not relevant_episode_ids:
-        print("    Warning: No relevant episodes found, skipping fact retrieval")
+        logger.warn("    Warning: No relevant episodes found, skipping fact retrieval")
         results["retrieval_log"] = retrieval_log
         return results
 
     # === Layer 3: Get connected fact triplets from relevant episodes ===
     # Optimization: skip fact retrieval if fact output is not needed
     if not need_fact_output:
-        print(f"  [Layer 3] Skipping fact retrieval (output_type={output_type})")
+        logger.info(f"  [Layer 3] Skipping fact retrieval (output_type={output_type})")
         return results
 
-    print("  [Layer 3] Retrieving fact triplets from relevant episodes...")
+    logger.info("  [Layer 3] Retrieving fact triplets from relevant episodes...")
     connected_facts = get_connected_facts(relevant_episode_ids, hypergraph)
-    print(f"    Found {len(connected_facts)} facts via hyperedge connections")
+    logger.info(f"    Found {len(connected_facts)} facts via hyperedge connections")
     retrieval_log["layer3_fact"]["connected_count"] = len(connected_facts)
 
     if not connected_facts:
-        print("    Warning: No connected fact triplets found")
+        logger.warn("    Warning: No connected fact triplets found")
         results["retrieval_log"] = retrieval_log
         return results
 
@@ -969,7 +968,7 @@ def hierarchical_retrieval(
         fact_results = reciprocal_rank_fusion(
             [bm25_fact_results, emb_fact_results], top_n=fact_retrieve_top_n
         )
-        print(
+        logger.info(
             f"    [RRF] Fused BM25({len(bm25_fact_results)}) + Vector({len(emb_fact_results)}) → {len(fact_results)}"
         )
         retrieval_log["layer3_fact"]["bm25"] = [
@@ -983,13 +982,13 @@ def hierarchical_retrieval(
         ]
     elif use_emb and emb_index:
         fact_results = search_facts_emb()
-        print(f"    [Vector] Retrieved {len(fact_results)} facts")
+        logger.info(f"    [Vector] Retrieved {len(fact_results)} facts")
         retrieval_log["layer3_fact"]["emb"] = [
             (d.get("id", "")[:25], float(round(s, 3))) for d, s in fact_results[:20]
         ]
     else:
         fact_results = search_facts_bm25()
-        print(f"    [BM25] Retrieved {len(fact_results)} facts")
+        logger.info(f"    [BM25] Retrieved {len(fact_results)} facts")
         retrieval_log["layer3_fact"]["bm25"] = [
             (d.get("id", "")[:25], float(round(s, 3))) for d, s in fact_results[:20]
         ]
@@ -1029,7 +1028,7 @@ def hierarchical_retrieval(
                     (d.get("id", "")[:25], float(round(s, 3))) for d, s in fact_results
                 ]
         except Exception as e:
-            print(f"    [WARNING] Fact reranker failed, using original results: {e}")
+            logger.error(f"    [WARNING] Fact reranker failed, using original results: {e}")
             fact_results = fact_results[:fact_top_k]
     else:
         fact_results = fact_results[:fact_top_k]
@@ -1043,7 +1042,7 @@ def hierarchical_retrieval(
 
     results["facts"] = fact_results
     results["retrieval_log"] = retrieval_log
-    print(f"    Retrieved {len(fact_results)} relevant fact triplets")
+    logger.info(f"    Retrieved {len(fact_results)} relevant fact triplets")
 
     return results
 
@@ -1213,14 +1212,14 @@ def process_single_conversation_retrieval(
         speaker_b = conversation_data["conversation"].get("speaker_b", "Speaker B")
 
         if "qa" not in conversation_data:
-            console.print(f"  [yellow][!] Conversation {conv_id}: 'qa' field not found[/yellow]")
+            logger.warn(f"  [!] Conversation {conv_id}: 'qa' field not found")
             return (conv_id_str, [])
 
         # === Load hypergraph data ===
         hypergraph_file = hypergraph_dir / f"hypergraph_conv_{conv_id}.json"
         if not hypergraph_file.exists():
-            console.print(
-                f"  [yellow][!] Conversation {conv_id}: Hypergraph file not found[/yellow]"
+            logger.warn(
+                f"  [!] Conversation {conv_id}: Hypergraph file not found"
             )
             return (conv_id_str, [])
 
@@ -1242,8 +1241,8 @@ def process_single_conversation_retrieval(
                 bm25 = BM25Corpus(index_data)
                 docs = None  # BM25Corpus carries its own docs (pooled or per-level)
             except (EOFError, pickle.UnpicklingError) as e:
-                console.print(
-                    f"  [red][!] Conversation {conv_id}: BM25 index file corrupted ({e}), please re-run stage 3[/red]"
+                logger.error(
+                    f"  [!] Conversation {conv_id}: BM25 index file corrupted ({e}), please re-run stage 3"
                 )
 
         # If vector retrieval is enabled, load vector index
@@ -1257,18 +1256,18 @@ def process_single_conversation_retrieval(
                     with open(emb_index_file, "rb") as f:
                         emb_index = pickle.load(f)
                 except (EOFError, pickle.UnpicklingError) as e:
-                    console.print(
-                        f"  [red][!] Conversation {conv_id}: Vector index file corrupted ({e}), please re-run stage 3[/red]"
+                    logger.error(
+                        f"  [!] Conversation {conv_id}: Vector index file corrupted ({e}), please re-run stage 3"
                     )
             else:
-                console.print(
-                    f"  [yellow][!] Conversation {conv_id}: Vector index file not found, using BM25 only[/yellow]"
+                logger.warn(
+                    f"  [!] Conversation {conv_id}: Vector index file not found, using BM25 only"
                 )
 
         # Check if at least one index is available
         if bm25 is None and emb_index is None:
-            console.print(
-                f"  [yellow][!] Conversation {conv_id}: No available index found[/yellow]"
+            logger.warn(
+                f"  [!] Conversation {conv_id}: No available index found"
             )
             return (conv_id_str, [])
 
@@ -1326,7 +1325,7 @@ def process_single_conversation_retrieval(
         return (conv_id_str, results_for_conv)
 
     except Exception as e:
-        console.print(f"  [red][X] Conversation {conv_id}: Retrieval failed - {e}[/red]")
+        logger.error(f"  [X] Conversation {conv_id}: Retrieval failed - {e}")
         import traceback
 
         traceback.print_exc()
@@ -1338,9 +1337,9 @@ async def main():
     # === Configuration ===
     config = ExperimentConfig()
 
-    console.print("\n[bold cyan]" + "=" * 80 + "[/bold cyan]")
-    console.print("[bold cyan]Stage 4: Hypergraph Retrieval[/bold cyan]")
-    console.print("[bold cyan]" + "=" * 80 + "[/bold cyan]\n")
+    logger.info("\n" + "=" * 80 + "")
+    logger.info("Stage 4: Hypergraph Retrieval")
+    logger.info("" + "=" * 80 + "\n")
 
     # Retrieval mode: keyword (BM25 only), vector (vector only), rrf (fusion)
     retrieval_type = getattr(config, "retrieval_type", "rrf").lower()
@@ -1349,7 +1348,7 @@ async def main():
         "vector": "[cyan]Vector Retrieval (Vector)[/cyan]",
         "keyword": "[yellow]Keyword Retrieval (BM25)[/yellow]",
     }.get(retrieval_type, f"[red]Unknown mode: {retrieval_type}[/red]")
-    console.print(f"[bold]Retrieval mode:[/bold] {retrieval_mode_display}")
+    logger.info(f"Retrieval mode: {retrieval_mode_display}")
 
     # Index directory
     index_dir = config.vectors_dir()
@@ -1385,17 +1384,17 @@ async def main():
             max_retries=config.reranker_max_retries,
         )
 
-    console.print(f"[bold]Concurrency:[/bold] {max_concurrent_tasks}\n")
+    logger.info(f"Concurrency: {max_concurrent_tasks}\n")
 
     # Ensure NLTK data is available
     ensure_nltk_data()
 
     # Load dataset
-    console.print(f"[bold]Loading dataset:[/bold] {dataset_path}")
+    logger.info(f"Loading dataset: {dataset_path}")
     with open(dataset_path, encoding="utf-8") as f:
         dataset = json.load(f)
 
-    console.print(f"[bold]Number of conversations:[/bold] {len(dataset)}\n")
+    logger.info(f"Number of conversations: {len(dataset)}\n")
 
     # Create semaphore for concurrency control
     semaphore = asyncio.Semaphore(max_concurrent_tasks)
@@ -1480,11 +1479,11 @@ async def main():
             conv_id_str, results_for_conv = result
             all_search_results[conv_id_str] = results_for_conv
         elif isinstance(result, Exception):
-            console.print(f"[red][X] Processing exception: {result}[/red]")
+            logger.error(f"[X] Processing exception: {result}")
 
     # === Save all results ===
-    console.print("\n[bold cyan]" + "=" * 80 + "[/bold cyan]")
-    console.print(f"[bold]Saving retrieval results to:[/bold] {results_output_path}")
+    logger.info("\n" + "=" * 80 + "")
+    logger.info(f"Saving retrieval results to: {results_output_path}")
     with open(results_output_path, "w", encoding="utf-8") as f:
         json.dump(all_search_results, f, indent=2, ensure_ascii=False)
 
@@ -1498,10 +1497,10 @@ async def main():
         ]
     with open(retrieval_logs_path, "w", encoding="utf-8") as f:
         json.dump(all_logs, f, indent=2, ensure_ascii=False)
-    console.print(f"[bold]Saving retrieval logs to:[/bold] {retrieval_logs_path}")
+    logger.info(f"Saving retrieval logs to: {retrieval_logs_path}")
 
-    console.print("[bold green][SUCCESS] Hypergraph hierarchical retrieval completed![/bold green]")
-    console.print("[bold cyan]" + "=" * 80 + "[/bold cyan]\n")
+    logger.info("[SUCCESS] Hypergraph hierarchical retrieval completed!")
+    logger.info("" + "=" * 80 + "\n")
 
 
 if __name__ == "__main__":

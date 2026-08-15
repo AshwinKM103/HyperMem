@@ -1,8 +1,48 @@
-"""
-Conversation Episode Extractor
+"""Conversation episode extractor — stage 1 of the HyperMem write path.
 
-Detects episode boundaries in conversation data and extracts
-structured Episode objects with episodic memory generation.
+This module segments a chat transcript into episodes. It is called once per incoming message
+with all prior messages as history; most calls return no episode because the event is still
+unfolding. When the LLM detects a topic shift or a significant time gap, the accumulated
+history is closed into one `Episode` and summarised.
+
+A call takes a `ConvEpisodeExtractRequest` with `history_raw_data_list` (prior messages),
+`new_raw_data_list` (usually a single new message), `user_id_list`, and `smart_mask_flag`.
+Message payloads are dicts carrying `speaker_id`, `speaker_name`, `content`, `timestamp`, and
+an optional `msgType`. It returns `(Episode | None, StatusResult | None)`; a returned `Episode`
+has `subject`, `summary`, `episode_description`, `participants` and `timestamp` populated, and
+retains the source messages in `original_data`.
+
+Boundary decisions come from `hypermem.prompts.conv_prompts.CONV_BOUNDARY_DETECTION_PROMPT` and
+summarisation from `hypermem.prompts.episode_prompts.EPISODE_GENERATION_PROMPT`, costing two LLM
+calls per emitted episode and one per non-boundary message. `json_repair` recovers malformed
+responses when it is installed.
+
+Keeping those two phases as separate calls is deliberate: detection runs on every message and
+must be cheap, while generation runs only at boundaries and is retried up to three times. If
+all generation retries fail the episode is still returned, carrying only the boundary
+detector's `topic_summary` — degraded, not lost.
+
+Example:
+    Driving the extractor over a message stream::
+
+        extractor = ConvEpisodeExtractor(llm_provider=provider)
+        episodes, history = [], []
+        for message in raw_messages:
+            episode, status = await extractor.extract_episode(
+                ConvEpisodeExtractRequest(
+                    history_raw_data_list=history,
+                    new_raw_data_list=[message],
+                    user_id_list=["u1", "u2"],
+                )
+            )
+            if episode is None:
+                history.append(message)   # status.should_wait is normally True here
+            else:
+                episodes.append(episode)
+                history = [message]       # reset the buffer past the boundary
+
+    See `hypermem/main/stage1_memory_extraction.py` for the production driver, which adds
+    retries, smart masking and progress reporting.
 """
 
 from __future__ import annotations
@@ -71,15 +111,35 @@ class ConvEpisodeExtractRequest(EpisodeExtractRequest):
 
 
 class ConvEpisodeExtractor(EpisodeExtractor):
-    """Extracts episodes from conversation transcripts.
+    """Segments conversation transcripts into episodes. Sole concrete `EpisodeExtractor`.
 
-    Detects natural episode boundaries in conversation data using LLM-based
-    boundary detection. Formats conversation text, extracts participants,
-    and generates episode summaries and metadata.
+    As stage 1, it produces the `Episode` objects that `TopicExtractor` groups into topics and
+    that `HypergraphExtractor` later materialises as L2 nodes. It is the only component that
+    reads raw message dicts; everything downstream works on typed episodes.
+
+    A message becomes an episode in four steps. `_data_process` filters unsupported message
+    types and substitutes placeholders for non-text payloads (`[Image]`, `[Video]`, `[Audio]`,
+    `[File]`). `_detect_boundary` then renders history and new messages as timestamped text,
+    computes a human-readable time gap, and asks the LLM for `should_end` / `should_wait`. On
+    `should_end`, an `Episode` is built with a UUID, participants scraped from `speaker_id` and
+    `referList`, and the boundary detector's topic summary. Finally `_generate_episode_memory`
+    enriches it with `subject`, `summary` and `episode_description`, retried up to three times
+    before giving up.
+
+    When `request.smart_mask_flag` is set, boundary detection sees `history[:-1]` rather than
+    the full history, and the caller retains the last history message when resetting its
+    buffer. This keeps one message of overlap across the boundary so an episode that was
+    misjudged by a single turn can still be recovered by the next window. The flag is set by
+    the caller (see `stage1_memory_extraction.py`), not decided here.
+
+    Cost is one boundary-detection call per message plus one generation call per emitted
+    episode, which dominates stage-1 runtime. `_detect_boundary` short-circuits without an LLM
+    call when there is no history.
 
     Attributes:
-        llm_provider: LLM provider instance for boundary detection and summary generation.
-        raw_data_type: Always RawDataType.CONVERSATION.
+        llm_provider: Provider used for both boundary detection and memory generation.
+        raw_data_type: Always `RawDataType.CONVERSATION`.
+        llm_kwargs: Extra keyword arguments forwarded to the provider.
     """
 
     def __init__(
@@ -385,6 +445,33 @@ class ConvEpisodeExtractor(EpisodeExtractor):
     async def extract_episode(
         self, request: EpisodeExtractRequest
     ) -> tuple[Episode | None, StatusResult | None]:
+        """Decide whether the buffered conversation has closed, and emit an episode if so.
+
+        WHAT IT EXTRACTS
+            A semantically cohesive stretch of dialogue, with participants, start timestamp,
+            an LLM-written title (`subject`), a short `summary`, and a detailed
+            `episode_description`. Source messages are preserved in `original_data`.
+
+        HOW IT FEEDS THE NEXT STAGE
+            The emitted episode is appended to the caller's episode list and later passed to
+            `TopicExtractor.extract_topic`. Topic matching reads `subject`, `summary`,
+            `keywords` and `episode_description`, so generation failures here degrade topic
+            quality downstream even though the episode itself survives.
+
+        Args:
+            request: History and new raw messages, participant IDs, and `smart_mask_flag`.
+
+        Returns:
+            `(Episode, StatusResult)` at a boundary. `(None, StatusResult(should_wait=True))`
+            when the event is still unfolding, when every new message was filtered out as an
+            unsupported type, or when the LLM response could not be parsed and `json_repair`
+            is unavailable.
+
+        Note:
+            Never raises on LLM failure. Memory-generation errors are retried three times and
+            then swallowed, returning an episode that carries only the boundary detector's
+            topic summary. Callers wanting strict behaviour must check `episode.subject`.
+        """
         history_message_dict_list = []
         for raw_data in request.history_raw_data_list:
             processed_data = self._data_process(raw_data)

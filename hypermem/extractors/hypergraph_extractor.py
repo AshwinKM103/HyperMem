@@ -1,27 +1,38 @@
-"""
-Hypergraph Builder - Hypergraph Extractor
+"""Hypergraph assembler — stage 4, the terminal step of the HyperMem write path.
 
-Features:
-- Build a complete three-layer hypergraph in one pass from various extractor results
-- Convert Fact, Episode, and Topic into hypergraph nodes
-- Connect hyperedges into the hypergraph, establishing bidirectional link relationships
+This module assembles the outputs of the three LLM-backed extractors into one three-layer
+`Hypergraph`, wires the bidirectional links between layers, and validates the result. It is the
+only component that sees every extraction result at once, and the only one that makes no LLM
+calls: it is pure, synchronous and deterministic.
 
-Workflow:
-1. Extract Episodes using ConvEpisodeExtractor
-2. Extract TopicExtractResult and EpisodeHyperedgeExtractResult using TopicExtractor
-3. Extract FactExtractResult and FactHyperedgeExtractResult using FactExtractor
-4. Use HypergraphExtractor to build all the above results into a complete hypergraph in one pass
+That purity is the reason it is a separate module. Graph assembly can be unit-tested with
+fixture dataclasses and no model access, and can be replayed over cached extraction results
+(see `hypermem_runs/`, `outputs/`) without re-paying for LLM calls.
+
+It takes `episodes` from `ConvEpisodeExtractor`, `topic_extract_result` and
+`episode_hyperedge_results` from `TopicExtractor`, and `fact_results` and
+`fact_hyperedge_results` from `FactExtractor`, building from `EpisodeNode`, `FactNode`,
+`TopicNode` and `Hypergraph` in `hypermem.structure`. The result is a `Hypergraph` with `facts`,
+`episodes`, `topics`, `fact_hyperedges` and `episode_hyperedges` populated, consumed downstream
+by `hypermem/main/stage3_hypergraph_index.py` and the retrieval stages.
+
+Note the layer numbering: **L1 is facts, L2 is episodes, L3 is topics** — finest to coarsest,
+the inverse of extraction order. `build_hypergraph` constructs them L2 → L3 → L1 because fact
+nodes cannot attach their hyperedge links until episode nodes exist.
 
 Example:
-    extractor = HypergraphExtractor()
+    Assembling a graph from stage 1-3 results::
 
-    hypergraph = extractor.build_hypergraph(
-        episodes=[episode1, episode2],
-        fact_results=[fact_result1],
-        fact_hyperedge_results=[fact_hyperedge1, fact_hyperedge2],
-        topic_extract_result=topic_result,
-        episode_hyperedge_results=[episode_hyperedge1]
-    )
+        hypergraph = HypergraphExtractor().build_hypergraph(
+            episodes=episodes,
+            fact_results=fact_results,
+            fact_hyperedge_results=fact_hyperedges,
+            topic_extract_result=topic_result,
+            episode_hyperedge_results=episode_hyperedges,
+        )
+        print(hypergraph.get_stats())
+        # {'facts': 42, 'episodes': 11, 'topics': 4,
+        #  'fact_hyperedges': 11, 'episode_hyperedges': 4}
 """
 
 from __future__ import annotations
@@ -38,21 +49,38 @@ from hypermem.extractors.topic_extractor import (
 )
 from hypermem.structure import EpisodeNode, FactNode, Hypergraph, TopicNode
 from hypermem.types import Episode
-from hypermem.utils.logger import get_logger
+from hypermem.utils.logger import StructuredLogger
 
-logger = get_logger(__name__)
+logger = StructuredLogger(__name__)
 
 
 class HypergraphExtractor:
-    """
-    Hypergraph Builder
+    """Builds the three-layer hypergraph from extraction results. Stateless and LLM-free.
 
-    Responsible for building a complete three-layer hypergraph structure in one pass
-    from the results of various extractors
+    As the terminal stage, it converts `Episode`, `Topic` and `Fact` objects into `EpisodeNode`,
+    `TopicNode` and `FactNode`, attaches the hyperedges produced by stages 2 and 3, and checks
+    that every forward link has a matching reverse link.
+
+    Two behaviours are worth knowing about. First, fact hyperedges are merged by episode:
+    `FactExtractor` emits one hyperedge per episode with the deterministic ID
+    `fact_hyperedge_{episode_id}`, so two topics mining the same episode produce colliding
+    hyperedges. Rather than letting one overwrite the other, their `relation` and `weights` maps
+    are merged, preserving facts from both. Second, episode-to-fact links are back-patched:
+    `EpisodeNode` objects are created in step 1 with `fact_hyperedge_id=""` because fact
+    hyperedges do not exist yet, and the field is filled in during step 3. An episode that
+    contributed no facts keeps the empty string.
+
+    Assembly degrades rather than raises. A topic with no episode hyperedge is skipped with a
+    warning and never becomes an L3 node, though its facts still appear as L1 nodes.
+    Bidirectional link validation failures are logged as warnings and the partially linked graph
+    is still returned. Callers needing a guaranteed well-formed graph must call
+    `hypergraph.validate_bidirectional_links()` themselves and inspect the result.
+
+    Stateless: holds no fields, so a single instance may be reused across conversations.
     """
 
     def __init__(self) -> None:
-        """Initialize the hypergraph builder"""
+        """Initialize the hypergraph builder. Takes no configuration and holds no state."""
     
     def build_hypergraph(
         self,
@@ -62,18 +90,34 @@ class HypergraphExtractor:
         topic_extract_result: TopicExtractResult | None,
         episode_hyperedge_results: list[EpisodeHyperedgeExtractResult]
     ) -> Hypergraph:
-        """
-        Build the complete three-layer hypergraph (L1-L2-L3) in one pass
+        """Assemble the three-layer hypergraph from all extraction results in one pass.
+
+        WHAT IT BUILDS, IN ORDER
+            1. **L2 (episodes)** — one `EpisodeNode` per episode, with `fact_hyperedge_id`
+               left empty for now.
+            2. **L3 (topics)** — one `TopicNode` per topic, each paired with its episode
+               hyperedge. Topics lacking a hyperedge are skipped with a warning.
+            3. **L1 (facts)** — fact hyperedges merged by `episode_id`, then one `FactNode`
+               per fact, each carrying a `{hyperedge_id: role}` map. Step 2's empty
+               `fact_hyperedge_id` fields are back-patched here.
+            4. **Validation** — `validate_bidirectional_links()`; failures warn, not raise.
 
         Args:
-            episodes: List of Episodes
-            fact_results: List of fact extraction results (one per topic)
-            fact_hyperedge_results: List of fact hyperedge extraction results
-            topic_extract_result: Topic extraction result
-            episode_hyperedge_results: List of Episode hyperedge extraction results
+            episodes: All episodes from stage 1. Becomes the L2 layer.
+            fact_results: One per topic, from `FactExtractor.extract_facts`. Facts across all
+                results are flattened into a single L1 node set.
+            fact_hyperedge_results: One per episode per topic; merged by `episode_id`.
+            topic_extract_result: Aggregated topics from stage 2. If `None`, no L3 nodes are
+                created and the graph has facts and episodes only.
+            episode_hyperedge_results: One per topic, keyed by `topic_id` to match topics.
 
         Returns:
-            Complete three-layer hypergraph
+            The assembled `Hypergraph`. Always returned, even when link validation reports
+            errors — inspect `validate_bidirectional_links()` if strictness is required.
+
+        Note:
+            Deterministic and side-effect free apart from logging. Safe to re-run over cached
+            extraction results to rebuild a graph without re-invoking any LLM.
         """
         logger.info("[HypergraphExtractor] Starting to build complete three-layer hypergraph")
         
@@ -113,7 +157,7 @@ class HypergraphExtractor:
             episode_hyperedge = episode_hyperedge_map.get(topic_id_val)
 
             if not episode_hyperedge:
-                logger.warning(f"  Topic {topic_id_val}: No episode hyperedge, skipping")
+                logger.warn(f"  Topic {topic_id_val}: No episode hyperedge, skipping")
                 continue
 
             # Add episode hyperedge
@@ -198,11 +242,11 @@ class HypergraphExtractor:
         # ==================== Step 4: Validate Hypergraph Structure ====================
         validation_errors = hypergraph.validate_bidirectional_links()
         if validation_errors:
-            logger.warning("[HypergraphExtractor] Hypergraph bidirectional link validation failed:")
+            logger.warn("[HypergraphExtractor] Hypergraph bidirectional link validation failed:")
             for error_type, error_list in validation_errors.items():
-                logger.warning(f"  {error_type}:")
+                logger.warn(f"  {error_type}:")
                 for error in error_list:
-                    logger.warning(f"    - {error}")
+                    logger.warn(f"    - {error}")
         else:
             logger.info("[HypergraphExtractor] Hypergraph bidirectional link validation passed")
         

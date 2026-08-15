@@ -1,7 +1,10 @@
-"""
-OpenAI LLM provider implementation using OpenRouter.
+"""OpenRouter-backed implementation of the `LLMProvider` protocol.
 
-This provider uses OpenRouter API to access OpenAI models.
+Talks to OpenRouter's OpenAI-compatible `/chat/completions` endpoint over `aiohttp`, so any
+model OpenRouter fronts is reachable through the same class by changing `model`. Credentials
+come from the `OPENROUTER_API_KEY` environment variable unless an `api_key` is passed
+explicitly, and `LLM_OPENROUTER_PROVIDER` optionally pins which upstream providers OpenRouter
+may route to.
 """
 
 from __future__ import annotations
@@ -15,17 +18,45 @@ from typing import Any
 
 import aiohttp
 
-from hypermem.utils.logger import get_logger
+from hypermem.utils.logger import StructuredLogger
 
 from .protocol import LLMError, LLMProvider
 
-logger = get_logger(__name__)
+logger = StructuredLogger(__name__)
 
 class OpenAIProvider(LLMProvider):
-    """
-    OpenAI LLM provider using OpenRouter API.
+    """LLM provider that reaches OpenAI-compatible models through the OpenRouter API.
 
-    This provider uses OpenRouter to access OpenAI models with environment variable configuration.
+    Every `generate` call posts to `{base_url}/chat/completions` with a 600-second total
+    timeout and is retried up to three times in a loop that catches both `aiohttp.ClientError`
+    and any other exception. Only the failure on the final attempt is re-raised, as `LLMError`;
+    earlier failures are logged with their attempt number and retried immediately. A 429
+    response is a special case: it sleeps a random 5-20 seconds before raising, so the retry
+    loop backs off instead of hammering a rate-limited endpoint.
+
+    Upstream routing is controlled by the `LLM_OPENROUTER_PROVIDER` environment variable. Its
+    default value, `"default"`, leaves OpenRouter free to pick. Any other value is read as a
+    comma-separated provider list and sent as `{"order": [...], "allow_fallbacks": False}`,
+    pinning generation to those providers and failing rather than silently falling back —
+    which is what makes a run's serving backend reproducible.
+
+    Token and latency accounting is opt-in. With `enable_stats=False` (the default) no
+    per-call or accumulated figures are recorded, and `get_current_call_stats` and
+    `get_accumulated_stats` return None regardless of what the API reported. Setting
+    `enable_stats=True` accumulates prompt, completion and total tokens plus call count and
+    total duration across every successful call until `reset_accumulated_stats` is called.
+    Usage is logged at DEBUG level either way, and a call exceeding 30 seconds or returning a
+    `finish_reason` other than `stop` is logged as a warning.
+
+    Attributes:
+        model: Model identifier passed to OpenRouter, e.g. "gpt-4.1-mini".
+        api_key: OpenRouter key, defaulting to the `OPENROUTER_API_KEY` environment variable.
+        base_url: API root, defaulting to "https://openrouter.ai/api/v1".
+        temperature: Default sampling temperature, overridable per call.
+        max_tokens: Default generation cap, overridable per call.
+        enable_stats: Whether usage statistics are recorded.
+        current_call_stats: Stats for the most recent successful call, or None.
+        accumulated_stats: Running totals across calls; only updated when stats are enabled.
     """
 
     def __init__(
@@ -117,8 +148,6 @@ class OpenAIProvider(LLMProvider):
             "provider": openrouter_provider,
             "response_format": response_format
         }
-        # print(data)
-        # print(data["extra_body"])
         # Add max_tokens if specified
         if max_tokens is not None:
             data["max_tokens"] = max_tokens
@@ -145,7 +174,6 @@ class OpenAIProvider(LLMProvider):
                             chunks.append(chunk)
                         test = b"".join(chunks).decode()
                         response_data = json.loads(test)
-                        # print(response_data)
                         # Handle error response
                         if response.status != 200:
                             error_msg = response_data.get('error', {}).get('message', f"HTTP {response.status}")
@@ -153,7 +181,7 @@ class OpenAIProvider(LLMProvider):
                             logger.error(f"   [ERROR] Error message: {error_msg}")
                             # Debug: 429 Too Many Requests
                             if response.status == 429:
-                                logger.warning("429 Too Many Requests, waiting for 10 seconds")
+                                logger.warn("429 Too Many Requests, waiting for 10 seconds")
                                 await asyncio.sleep(random.randint(5, 20))
                             
                             raise LLMError(f"HTTP Error {response.status}: {error_msg}")
@@ -166,7 +194,7 @@ class OpenAIProvider(LLMProvider):
                         if finish_reason == 'stop':
                             logger.debug(f"[OpenAI-{self.model}] Finish reason: {finish_reason}")
                         else:
-                            logger.warning(f"[OpenAI-{self.model}] Finish reason: {finish_reason}")
+                            logger.warn(f"[OpenAI-{self.model}] Finish reason: {finish_reason}")
                             
                         # Extract token usage information
                         usage = response_data.get('usage', {})
@@ -180,7 +208,7 @@ class OpenAIProvider(LLMProvider):
                         logger.debug(f"[OpenAI-{self.model}] Elapsed: {end_time - start_time:.2f}s")
                         # If elapsed time is too long
                         if end_time - start_time > 30:
-                            logger.warning(f"[OpenAI-{self.model}] Elapsed time too long: {end_time - start_time:.2f}s")
+                            logger.warn(f"[OpenAI-{self.model}] Elapsed time too long: {end_time - start_time:.2f}s")
                         logger.debug(f"[OpenAI-{self.model}] Prompt Tokens: {prompt_tokens:,}")
                         logger.debug(f"[OpenAI-{self.model}] Completion Tokens: {completion_tokens:,}")
                         logger.debug(f"[OpenAI-{self.model}] Total Tokens: {total_tokens:,}")

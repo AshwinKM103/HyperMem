@@ -1,4 +1,0 @@
-name: ablation1
-description: >-
-  Ablation 1: intended for reranking-strategy comparisons, e.g.
-  `experiment=ablation1 stage3.rerank_type=ada`.
