@@ -1,19 +1,23 @@
-"""Centralized constants for the HyperMem pipeline.
+"""
+Centralized configuration constants for the HyperMem pipeline.
 
-Consolidates magic numbers and thresholds that were previously scattered as
-inline literals across ``extractors/`` and ``main/`` stage files. Each
-constant documents where it was extracted from and what it controls.
+Consolidates magic numbers, thresholds, and configuration values that control
+extraction, indexing, and retrieval behavior. Each constant documents its source
+and purpose within the pipeline.
 
-This module intentionally holds only *values*, not logic. Import the
-constants you need rather than re-declaring the literal:
+This module holds only configuration values, not logic. Import constants by name
+rather than using inline literals to maintain consistency across pipeline stages
+and facilitate future tuning.
 
-    from hypermem.config.constants import EMBEDDING_BATCH_SIZE
+Key constants:
+    - Extraction: Confidence thresholds and batch sizes for fact/topic/episode extraction
+    - Indexing: BM25 and vector embedding batch sizes
+    - Retrieval: Top-K values, weighting schemes, and fusion parameters
+    - Evaluation: Metrics computation settings
 
-Not every magic number in the codebase has been migrated here yet — this
-covers the values verified during the Phase 2A refactoring pass (sourced
-from ``config/__init__.py::ExperimentConfig`` and the extractor/stage files
-listed per section). Additional literals should be added here as they are
-touched, rather than left inline, to avoid re-introducing scatter.
+Example:
+    >>> from hypermem.config.constants import EMBEDDING_BATCH_SIZE
+    >>> embeddings = batch_process(items, batch_size=EMBEDDING_BATCH_SIZE)
 """
 
 from __future__ import annotations
@@ -57,8 +61,10 @@ DEFAULT_INITIAL_CANDIDATES = 100
 
 # Default top-k values per node type at retrieval time.
 # Source: config/__init__.py::ExperimentConfig.retrieval_config.
-DEFAULT_TOPIC_TOP_K = 10
-DEFAULT_EPISODE_TOP_K = 10
+# Note: Updated to paper values (k^T=15, k^E=25) matching the recommended
+# configuration in README.md for paper replication. See PAPER_FIDELITY_ACTION_ITEMS.md.
+DEFAULT_TOPIC_TOP_K = 15
+DEFAULT_EPISODE_TOP_K = 25
 DEFAULT_FACT_TOP_K = 30
 
 # ==================== Display / Truncation ====================

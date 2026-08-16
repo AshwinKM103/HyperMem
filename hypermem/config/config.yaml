@@ -56,8 +56,8 @@ stage3:
   fuse_hyperedge_weights: false
   use_reranker: true
   initial_candidates: 100
-  topic_top_k: 10
-  episode_top_k: 10
+  topic_top_k: 15
+  episode_top_k: 25
   fact_top_k: 30
 
 # ==================== Evaluation Configuration ====================
