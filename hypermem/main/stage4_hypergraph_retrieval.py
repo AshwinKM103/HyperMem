@@ -1,17 +1,37 @@
 """
-Hypergraph Hierarchical Retrieval
+Stage 4: Hierarchical Hypergraph Retrieval with Multi-Layer Fusion.
 
-Features:
-1. Top-down three-layer retrieval mode
-   - Layer 1: Retrieve relevant topics
-   - Layer 2: Retrieve relevant memory cells (episodes) from relevant topics
-   - Layer 3: Retrieve relevant fact triplets from relevant memory cells
-2. Supports BM25 and vector retrieval
-3. Supports reranking optimization
-4. Leverages hyperedge information and weights for retrieval optimization
+Retrieves relevant facts from the indexed hypergraph using a top-down three-layer
+traversal strategy. Combines keyword (BM25) and semantic (vector) retrieval with
+optional reranking to optimize the context passed to the response generation stage.
 
-Data flow:
-hypergraph indexes → topic retrieval → episode retrieval → fact retrieval → reranking → formatting
+The stage:
+
+1. Reads indexes and embeddings from Stage 3
+2. Retrieves top-K topics using BM25 and/or vector similarity
+3. For each relevant topic, retrieves top-K episodes using weighted selection
+4. For each relevant episode, retrieves top-K facts with role/weight consideration
+5. Optionally applies reranking to order facts by relevance
+6. Formats retrieved facts with metadata for answer generation
+
+Retrieval flow:
+    query → topic retrieval → episode retrieval → fact retrieval → reranking → formatted context
+
+Key features:
+    - Dual indexing: BM25 (keyword) + vector similarity (semantic)
+    - Hierarchical navigation: Topic → Episode → Fact layers
+    - Weight fusion: Combines BM25 scores and vector similarities
+    - Role-based filtering: Prioritizes facts by role (core > context > detail)
+    - Optional reranking: LLM-based relevance scoring
+
+Outputs:
+    - Ranked list of facts with context (episode/topic metadata)
+    - Score breakdowns (BM25, vector similarity, rerank scores)
+    - Formatted retrieval results for Stage 5 (response generation)
+
+See also:
+    - hypermem.llm.reranker_provider: Optional semantic reranking
+    - Stage 5 consumes formatted retrieval results
 """
 
 # A `callable | None` annotation below is invalid at runtime (the builtin `callable`

@@ -1,15 +1,36 @@
 """
-Hypergraph Index Building
+Stage 3: Hypergraph Indexing for Efficient Multi-Layer Retrieval.
 
-Features:
-1. Read hypergraph files
-2. Build indexes for facts
-3. Build indexes for episodes
-4. Build indexes for topics
-5. Save index results
+Constructs BM25 text indexes and vector embeddings for efficient retrieval across
+all three hypergraph layers. Creates dual indexes:
+- BM25 for keyword-based retrieval (term matching, recall)
+- Vector embeddings for semantic similarity retrieval (meaning matching)
+
+The stage:
+
+1. Reads Hypergraph objects from Stage 2
+2. Extracts and tokenizes text from facts, episodes, and topics
+3. Builds BM25 indexes per layer (with configurable pooling strategy)
+4. Computes dense embeddings for all nodes via embedding service
+5. Establishes hyperedge embedding aggregation (sum, mean, or weighted)
+6. Persists indexes and embeddings for Stage 4 (retrieval)
 
 Data flow:
-hypergraphs → fact indexing → episode indexing → topic indexing → save
+    Hypergraph → text extraction → BM25 corpus → tokenization → embedding → aggregation → storage
+
+Key components:
+    - BM25Okapi: Keyword-based ranking (sparse retrieval)
+    - EmbeddingProvider: Dense vector generation (semantic retrieval)
+    - Hyperedge aggregation: Combining node embeddings into hyperedge embeddings
+
+Outputs:
+    - BM25 indexes serialized per layer
+    - Dense embeddings for all nodes and hyperedges
+    - Lookup tables for retrieval stage
+
+See also:
+    - hypermem.llm.embedding_provider: Embedding service interface
+    - Stage 4 (retrieval) consumes these indexes
 """
 
 import asyncio

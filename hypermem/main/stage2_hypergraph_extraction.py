@@ -1,15 +1,34 @@
 """
-Hypergraph Extraction (Topic-based Fact Extraction)
+Stage 2: Hypergraph Extraction through Topic Aggregation and Fact Mining.
 
-Features:
-1. Read episode files
-2. Use topic_extractor to extract topics and episode hyperedges (first)
-3. Use fact_extractor to extract facts and fact hyperedges based on topics (second)
-4. Use hypergraph_extractor to build the complete hypergraph
-5. Save hypergraph results
+Constructs the complete three-layer hypergraph by aggregating episodes into topics,
+mining facts from topics, and establishing hyperedge relationships with roles and weights.
+The stage:
+
+1. Reads Episode objects from Stage 1
+2. Aggregates episodes into Topics via topic matching and narrative role assignment
+3. Mines atomic facts from each topic via LLM extraction
+4. Assigns fact roles and weights within each episode context
+5. Constructs hyperedges linking nodes with their roles and importance weights
+6. Builds complete Hypergraph container and persists to storage
 
 Data flow:
-episodes → topic extraction → fact extraction (per topic) → hypergraph building → save
+    episodes → topic aggregation → fact extraction → hyperedge construction → Hypergraph object → storage
+
+Key classes:
+    - TopicExtractor: Matches and creates topics from episodes
+    - FactExtractor: Mines facts from topics
+    - HypergraphExtractor: Assembles the complete three-layer hypergraph
+
+Outputs:
+    - Topics with episode groupings and narrative structures
+    - Facts with episode-scoped roles and weights
+    - Complete Hypergraph persisted for Stage 3 (indexing)
+
+See also:
+    - hypermem.extractors.topic_extractor: Topic extraction and matching
+    - hypermem.extractors.fact_extractor: Fact mining interface
+    - hypermem.extractors.hypergraph_extractor: Hypergraph assembly
 """
 
 import asyncio

@@ -1,14 +1,41 @@
 #!/usr/bin/env python3
-"""Hydra-driven experiment-runner entry point for the HyperMem Phase 1 pipeline.
+"""
+Hydra-Driven Experiment Runner for HyperMem Pipeline.
+
+Orchestrates end-to-end HyperMem evaluation through config composition, logging
+setup, experiment tracking, and coordinated stage execution. Acts as the CLI
+entry point for running experiments with configurable parameters and ablations.
+
+Config composition:
+    Hydra merges hypermem/config/config.yaml with selected experiment configuration
+    from hypermem/config/experiment/*.yaml, enabling systematic parameter sweeps
+    and reproducible experiment variants.
+
+Workflow:
+    1. Parse experiment config via Hydra
+    2. Configure structured logging
+    3. Initialize experiment tracking (wandb)
+    4. Launch PipelineRunner for stage orchestration
+    5. Persist results and finalize tracking
 
 Usage:
+    python hypermem/main/train.py                     # Run default experiment
+    python hypermem/main/train.py experiment=baseline # Select experiment variant
     python hypermem/main/train.py experiment=ablation1 stage3.rerank_type=ada
     python hypermem/main/train.py experiment=baseline --dry-run
 
-Composes config via Hydra (hypermem/config/config.yaml + hypermem/config/experiment/*.yaml),
-configures logging, opens (and always closes) a wandb run, then delegates stage execution to
-PipelineRunner, which shells out to the existing hypermem/main/stage1..6_*.py scripts — those
-scripts are not imported or modified here.
+Features:
+    - Hydra config composition (declarative parameter management)
+    - Structured logging with JSON output option
+    - Wandb integration for experiment tracking
+    - Safe resource cleanup (always closes wandb runs)
+    - Stage-level result persistence
+
+See also:
+    - hypermem/config/config.yaml: Base configuration
+    - hypermem/config/experiment/: Experiment variants
+    - hypermem/pipeline/runner.py: Stage orchestration
+    - hypermem/pipeline/experiment_context.py: Tracking integration
 """
 
 from __future__ import annotations

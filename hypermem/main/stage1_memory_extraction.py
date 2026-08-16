@@ -1,11 +1,30 @@
 """
-Stage 1: Memory Extraction (Episode Boundary Detection)
+Stage 1: Memory Extraction through Episode Boundary Detection.
 
-Reads raw LoCoMo conversation data, detects episode boundaries using LLM,
-generates episodic memory for each episode, and saves structured Episode files.
+Converts raw conversation data into temporally-grounded episodes with LLM-generated
+summaries. An episode is a semantically cohesive conversation segment representing
+a single event or topic. The stage:
+
+1. Reads raw conversation data (messages, timestamps, participant IDs)
+2. Detects episode boundaries (when a new topic/event begins)
+3. Generates summaries for each episode via LLM
+4. Constructs Episode data objects with metadata
+5. Persists episodes for downstream topic aggregation
 
 Data flow:
-raw conversations → boundary detection → episode memory generation → save
+    raw conversations → boundary detection → memory generation → Episode objects → storage
+
+Key classes:
+    - ConvEpisodeExtractor: Implements boundary detection for conversation data
+    - Episode: Represents a semantically cohesive conversation segment
+
+Outputs:
+    - Structured Episode objects with summaries (persisted to disk)
+    - Episodes fed to Stage 2 (TopicExtractor) for topic aggregation
+
+See also:
+    - hypermem.extractors.episode_extractor: Episode extraction interface
+    - hypermem.extractors.conv_episode_extractor: Conversation-specific implementation
 """
 
 import asyncio

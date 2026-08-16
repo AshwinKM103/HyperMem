@@ -1,9 +1,37 @@
-"""Stage 5: Response generation using retrieved hypergraph context.
+"""
+Stage 5: Natural Language Response Generation from Retrieved Context.
 
-Generates natural language answers to queries using the context retrieved in Stage 4.
-Uses LLM-based answer generation with retrieved facts, episodes, and topics.
+Generates natural language answers to user queries using the facts, episodes, and
+topics retrieved by Stage 4. Leverages an LLM with task-specific prompts to synthesize
+coherent answers grounded in retrieved hypergraph context.
 
-This is the final generation stage before evaluation.
+The stage:
+
+1. Reads retrieved facts with metadata from Stage 4
+2. Formats retrieved facts and context into a prompt
+3. Calls LLM with answer generation prompt
+4. Parses and validates generated answers
+5. Formats responses with source attribution
+6. Persists answers for evaluation
+
+Answer generation:
+    query + retrieved facts → prompt construction → LLM call → parsing → response with sources
+
+Key components:
+    - ANSWER_PROMPT_NEMORI: Prompt template for answer generation
+    - LLM call with configurable temperature and token limits
+    - Source attribution and confidence scoring
+    - Answer validation and formatting
+
+Outputs:
+    - Natural language answers to queries
+    - Source facts with retrieval scores
+    - Answer confidence and metadata
+    - Results formatted for evaluation stage
+
+See also:
+    - hypermem.prompts.answer_prompts: Prompt templates
+    - Stage 6 evaluates answer quality
 """
 
 from __future__ import annotations

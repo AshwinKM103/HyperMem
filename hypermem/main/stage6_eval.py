@@ -1,7 +1,36 @@
-"""Stage 6: Final evaluation of response quality.
+"""
+Stage 6: Response Quality Evaluation and Metrics Computation.
 
-Computes evaluation metrics on generated responses including BLEU, ROUGE-L,
-METEOR, BERTScore, and semantic similarity. Generates evaluation reports.
+Evaluates the quality of generated answers from Stage 5 using both lexical and
+semantic metrics. Computes metrics and generates evaluation reports for analysis.
+
+The stage:
+
+1. Reads generated answers from Stage 5
+2. Loads reference/gold-standard answers (if available)
+3. Computes multiple evaluation metrics:
+   - Lexical: BLEU, ROUGE-L, METEOR (n-gram overlap)
+   - Semantic: BERTScore (contextual similarity)
+   - LLM-based: Semantic similarity via LLM evaluation
+4. Aggregates metrics across the evaluation set
+5. Generates evaluation reports and summary statistics
+6. Persists metrics for analysis and comparison
+
+Evaluation metrics:
+    - BLEU: Precision of generated n-grams (0-1)
+    - ROUGE-L: Recall-oriented n-gram overlap (0-1)
+    - METEOR: Harmonic mean accounting for synonyms
+    - BERTScore: Contextual word embeddings (F1 score)
+    - Semantic similarity: LLM-based relevance assessment
+
+Outputs:
+    - Evaluation metrics per query (BLEU, ROUGE, METEOR, BERTScore)
+    - Aggregate statistics (mean, std, percentiles)
+    - Evaluation reports for result analysis
+    - Metrics for ablation and comparison studies
+
+See also:
+    - Stage 5 generates answers consumed by evaluation
 """
 
 import asyncio

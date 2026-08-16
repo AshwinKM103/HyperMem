@@ -1,9 +1,33 @@
 """
-Three-Layer Hypergraph Structure Definition
+Three-Layer Hypergraph Structure and Role Assignments.
 
-- L1: FactNode / FactHyperedge — facts extracted from episodes
-- L2: EpisodeNode / EpisodeHyperedge — conversation episodes
-- L3: TopicNode — generalized topic information
+Defines the complete hypergraph data model as Pydantic BaseModel classes with
+bidirectional linking. Supports efficient graph traversal and validation across
+all three layers: facts (L1), episodes (L2), and topics (L3).
+
+Layers:
+    - L1 (Fact layer): FactNode, FactHyperedge with FactRole assignments
+    - L2 (Episode layer): EpisodeNode, EpisodeHyperedge with EpisodeRole assignments
+    - L3 (Topic layer): TopicNode connecting to episode hyperedges
+
+Role enumerations:
+    - FactRole: core, context, detail, temporal, causal (fact-to-episode roles)
+    - EpisodeRole: initiating, developing, climax, concluding, recurring, background,
+                   key_moment, transition (episode-to-topic roles)
+
+Key features:
+    - Conversion methods: to_dict(), from_dict() for serialization
+    - Bidirectional links: validate_bidirectional_links() ensures consistency
+    - Weight support: nodes and hyperedges support importance weighting
+    - Embedding container: HypergraphEmbedding for storing vector embeddings
+
+Example:
+    >>> hg = Hypergraph()
+    >>> # Build three-layer structure with nodes and hyperedges
+    >>> hg.add_node("fact", "fact_1", content="...", episode_ids=["ep_1"], ...)
+    >>> hg.add_hyperedge("fact", "fh_1", relation={"fact_1": "core"}, ...)
+    >>> # Validate structural consistency
+    >>> errors = hg.validate_bidirectional_links()
 """
 
 from __future__ import annotations

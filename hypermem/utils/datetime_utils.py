@@ -1,6 +1,26 @@
 """
-DateTime utilities for HyperMem
-Simplified version without external dependencies
+DateTime Utilities for HyperMem Pipeline.
+
+Provides timezone-aware datetime operations for consistent time handling across
+the pipeline. Supports ISO 8601 parsing/formatting and timezone normalization
+via environment-based configuration.
+
+Key functions:
+    - get_now_with_timezone(): Current time in pipeline's configured timezone
+    - to_iso_format(): Serialize datetime to ISO 8601 string
+    - from_iso_format(): Parse ISO 8601 string to datetime object
+    - get_timezone(): Get configured timezone (from TZ environment variable)
+
+Timezone handling:
+    The pipeline operates in a configurable timezone (via TZ environment variable,
+    default "Asia/Shanghai"). All timestamps are converted to this timezone for
+    consistent temporal reasoning across episodes, topics, and facts.
+
+Example:
+    >>> from hypermem.utils.datetime_utils import get_now_with_timezone, to_iso_format
+    >>> now = get_now_with_timezone()
+    >>> iso_str = to_iso_format(now)
+    >>> # Use iso_str for storage and retrieval
 """
 
 from __future__ import annotations

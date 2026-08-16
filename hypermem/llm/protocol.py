@@ -1,9 +1,25 @@
-"""Structural typing contract for the memory layer's LLM backends.
+"""
+Structural Typing Protocols for LLM, Embedding, and Reranking Backends.
 
-Defines `LLMProvider`, the `typing.Protocol` every concrete provider must satisfy, and
-`LLMError`, the exception type providers raise on failure. Nothing here executes; see
-`openai_provider.py` for the OpenRouter-backed implementation and `llm_provider.py` for the
-factory that selects one.
+Defines typing contracts (Protocol classes) that concrete provider implementations
+must satisfy. Enables duck-typing and polymorphic provider selection without
+requiring explicit inheritance. Also defines exception types for error handling.
+
+Protocols defined:
+    - LLMProvider: Text generation interface (prompt → completion)
+    - EmbeddingProvider: Dense vector generation interface (text → embedding)
+    - RerankerProvider: Relevance scoring interface (query + doc → score)
+    - LLMError: Exception type for provider failures
+
+Each protocol specifies method signatures and behavior contracts. Concrete
+implementations (OpenAIProvider, etc.) conform by implementing these methods
+without inheriting from the Protocol itself.
+
+Example:
+    >>> async def call_llm(provider: LLMProvider, prompt: str) -> str:
+    ...     return await provider.generate(prompt)
+    >>> # Works with any provider that implements LLMProvider protocol
+    >>> result = await call_llm(OpenAIProvider(...), "Summary: ...")
 """
 
 from __future__ import annotations

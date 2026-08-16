@@ -1,9 +1,34 @@
 """
-Core data types for HyperMem hypergraph memory system.
+Core Data Types for HyperMem Hypergraph Memory System.
 
-- Episode: Memory episode for storing conversation segments
-- Fact: Knowledge fact extracted from topics
-- Topic: Topic abstraction grouping related episodes
+Defines the fundamental data structures for representing memory across three
+hierarchical levels: facts (atomic knowledge), episodes (conversation segments),
+and topics (thematic groupings).
+
+Core types:
+    - Episode: Temporally-grounded conversation segment with LLM-generated summary
+    - Fact: Atomic knowledge unit extracted from episodes with temporal/spatial context
+    - Topic: Thematic abstraction grouping related episodes
+    - RawDataType: Enumeration of content modalities (conversation, email, etc.)
+
+Hierarchy:
+    Level 3 (Topic): Long-horizon themes grouping related episodes
+    Level 2 (Episode): Conversation segments with temporal grounding
+    Level 1 (Fact): Atomic queryable knowledge units
+
+Serialization:
+    All types support to_dict() for JSON-compatible serialization. Timestamps
+    are converted to ISO 8601 format for portability.
+
+Example:
+    >>> import datetime
+    >>> ep = Episode(event_id="ep_001", user_id_list=["user1"],
+    ...             original_data=[...], timestamp=datetime.datetime.now(),
+    ...             summary="Conversation summary")
+    >>> fact = Fact(fact_id="fact_001", content="Key information",
+    ...            episode_ids=["ep_001"], topic_id="topic_001")
+    >>> topic = Topic(topic_id="topic_001", title="Topic Title",
+    ...              summary="Topic summary", episode_ids=["ep_001"], ...)
 """
 
 from __future__ import annotations

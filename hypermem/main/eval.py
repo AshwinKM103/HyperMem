@@ -1,20 +1,39 @@
 #!/usr/bin/env python3
 """
-HyperMem Full Evaluation Pipeline
+HyperMem End-to-End Evaluation Pipeline Entry Point.
 
-Executes the Stage 1-5 evaluation pipeline in order:
-1. Stage 1: Hypergraph Extraction
-2. Stage 2: Index Building
-3. Stage 3: Hypergraph Retrieval
-4. Stage 4: Response Generation
-5. Stage 5: Evaluation
+Orchestrates the complete evaluation workflow from memory extraction through
+response generation and quality assessment. Executes pipeline stages sequentially
+or in configurable subsets for flexible experiment design.
+
+Pipeline stages:
+    Stage 1: Memory extraction (episode boundary detection)
+    Stage 2: Hypergraph extraction (topic aggregation and fact mining)
+    Stage 3: Hypergraph indexing (BM25 and vector embeddings)
+    Stage 4: Hierarchical retrieval (topic → episode → fact traversal)
+    Stage 5: Response generation (LLM-based answer synthesis)
+    Stage 6: Evaluation (quality metrics computation)
 
 Usage:
-    python eval.py                    # Run the full pipeline
+    python eval.py                    # Run all stages
     python eval.py --start 3          # Start from stage 3
-    python eval.py --end 3            # Run up to stage 3
-    python eval.py --start 2 --end 4  # Run stages 2-4
-    python eval.py --stages 1 3 5     # Run only the specified stages
+    python eval.py --end 4            # Run up to stage 4
+    python eval.py --start 2 --end 5  # Run stages 2-5
+    python eval.py --stages 1 3 5     # Run only specified stages (1, 3, 5)
+
+Features:
+    - Checkpoint-based recovery (resume from intermediate stages)
+    - Configurable stage selection for partial experiments
+    - Progress tracking with rich CLI output
+    - Result aggregation and reporting
+
+See also:
+    - hypermem/main/stage1_memory_extraction.py
+    - hypermem/main/stage2_hypergraph_extraction.py
+    - hypermem/main/stage3_hypergraph_index.py
+    - hypermem/main/stage4_hypergraph_retrieval.py
+    - hypermem/main/stage5_response.py
+    - hypermem/main/stage6_eval.py
 """
 
 from __future__ import annotations
