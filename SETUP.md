@@ -20,33 +20,34 @@ cd HyperMem
 
 ### 2. Create Conda Environment
 
-```bash
-# Using conda (recommended)
-conda create -n hypermem python=3.12 -y
-conda activate hypermem
-
-# Or using mamba (faster)
-mamba create -n hypermem python=3.12 -y
-mamba activate hypermem
-```
-
-### 3. Install Dependencies
+HyperMem uses the unified `caimms` environment shared across all C-AIMMS components:
 
 ```bash
-# Core installation
-pip install -r requirements.txt
-
-# Or for development (with additional tools)
-pip install -e .
+# Create environment
+conda create -n caimms python=3.11.15 -y
+conda activate caimms
 ```
 
-This installs:
-- Core: numpy, pydantic, python-dotenv, hydra-core, omegaconf
+### 3. Install HyperMem
+
+From the repository root (C-AIMMS), install with HyperMem extras:
+
+```bash
+# HyperMem + core components
+pip install -e '.[hypermem]'
+
+# Or include other components (MemOCR, IterRet):
+# pip install -e '.[hypermem,memocr,iterret]'
+```
+
+This installs dependencies for HyperMem:
+
+- Config: hydra-core, omegaconf
 - LLM: openai, aiohttp, requests
 - NLP: nltk, rank-bm25, json-repair
 - ML: torch, transformers, sentence-transformers
 - Evaluation: rouge-score, bert-score, scipy
-- Tracking: wandb (optional)
+- Tracking: wandb
 
 ### 4. Configure Environment Variables
 
@@ -74,7 +75,7 @@ Run a complete pipeline with default configuration:
 
 ```bash
 # Activate environment
-conda activate hypermem
+conda activate caimms
 
 # Run full pipeline (stages 1-6)
 python -m hypermem.main.eval
@@ -84,6 +85,7 @@ python -m hypermem.main.eval --start 4
 ```
 
 Expected output:
+
 - Logs to stdout with INFO level messages
 - Results written to `results/HyperMem-v3.../`
 - Final evaluation in `results/HyperMem-v3.../judged.json`
@@ -165,14 +167,14 @@ python -m hypermem.main.eval
 
 HyperMem runs as a 6-stage pipeline. You can run all or specific stages:
 
-| Stage | Name | Purpose | Duration |
-|-------|------|---------|----------|
-| 1 | Memory Extraction | Detect episode boundaries, extract episodes | ~5-10 min |
-| 2 | Hypergraph Extraction | Extract topics, facts, build hypergraph | ~10-15 min |
-| 3 | Index Building | Build BM25 and vector indices | ~5 min |
-| 4 | Hypergraph Retrieval | Retrieve top-k topics, episodes, facts | ~20 min |
-| 5 | Response Generation | Generate answers via LLM | ~30 min |
-| 6 | Evaluation | LLM-as-judge evaluation | ~30 min |
+| Stage | Name                  | Purpose                                     | Duration   |
+| ----- | --------------------- | ------------------------------------------- | ---------- |
+| 1     | Memory Extraction     | Detect episode boundaries, extract episodes | ~5-10 min  |
+| 2     | Hypergraph Extraction | Extract topics, facts, build hypergraph     | ~10-15 min |
+| 3     | Index Building        | Build BM25 and vector indices               | ~5 min     |
+| 4     | Hypergraph Retrieval  | Retrieve top-k topics, episodes, facts      | ~20 min    |
+| 5     | Response Generation   | Generate answers via LLM                    | ~30 min    |
+| 6     | Evaluation            | LLM-as-judge evaluation                     | ~30 min    |
 
 **Run specific stages:**
 
@@ -230,6 +232,7 @@ python -m hypermem.main.eval
 ### Common Issues and Solutions
 
 **Error: "Cannot find module hypermem"**
+
 ```bash
 # Make sure you're in the project root
 cd /path/to/HyperMem
@@ -239,6 +242,7 @@ pip install -e .
 ```
 
 **Error: "OPENROUTER_API_KEY not set"**
+
 ```bash
 # Add to .env file
 echo "OPENROUTER_API_KEY=sk-..." >> .env
@@ -248,6 +252,7 @@ export OPENROUTER_API_KEY=sk-...
 ```
 
 **Error: "embedding service returned 500"**
+
 ```bash
 # Check service is running
 curl -X GET http://localhost:11810/v1/models
@@ -257,6 +262,7 @@ curl -X GET http://localhost:11810/v1/models
 ```
 
 **Error: "Connection refused" (local services):**
+
 ```bash
 # Make sure services are running in separate terminals
 bash scripts/serve_embedding.sh    # Terminal 1
@@ -267,12 +273,14 @@ python -m hypermem.main.eval
 ```
 
 **High memory usage or OOM errors:**
+
 - Reduce batch sizes (if adjustable in extraction stages)
 - Reduce `HYPERMEM_INITIAL_CANDIDATES` (speeds up retrieval)
 - Run stages in sequence, not in parallel
 - Process smaller subsets of the dataset first
 
 **Slow inference from local models:**
+
 - Check GPU utilization: `nvidia-smi`
 - Increase batch size in model servers
 - Use quantized models: `gpt4all-q4_k_m` instead of full precision
@@ -308,16 +316,16 @@ python3 << 'EOF'
 try:
     import torch
     print(f"PyTorch: {torch.__version__}")
-    
+
     import transformers
     print(f"Transformers: {transformers.__version__}")
-    
+
     import sentence_transformers
     print(f"Sentence Transformers: {sentence_transformers.__version__}")
-    
+
     from hypermem.config import ExperimentConfig
     print(f"HyperMem: configured, experiment name = {ExperimentConfig.experiment_name}")
-    
+
     print("\nAll dependencies installed successfully!")
 except ImportError as e:
     print(f"Missing dependency: {e}")

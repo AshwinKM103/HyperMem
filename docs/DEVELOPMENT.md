@@ -6,23 +6,18 @@ day-to-day workflow.
 
 ## Environment Setup
 
+From the C-AIMMS repository root:
+
 ```bash
-git clone https://github.com/<org>/HyperMem.git
-cd HyperMem
-
-conda create -n hypermem python=3.12 -y
-conda activate hypermem
-
-pip install -r requirements.txt
-# or, for editable install (recommended for development so `hypermem` resolves
-# without sys.path tricks — see MIGRATION_GUIDE.md):
-pip install -e .
+conda activate caimms  # or: conda create -n caimms python=3.11.15 && conda activate caimms
+pip install -e '.[hypermem]'
 
 # One-time convenience setup: creates .env.local with sensible defaults
+cd HyperMem
 bash scripts/setup_local.sh
 ```
 
-Create a `.env` at the repo root with `OPENROUTER_API_KEY` (or point `VLLM_BASE_URL` at a locally
+Create a `.env.local` in HyperMem with `OPENROUTER_API_KEY` (or point `VLLM_BASE_URL` at a locally
 served model). Full variable reference: [CONFIGURATION.md](CONFIGURATION.md).
 
 ## Running Tests Locally
@@ -37,15 +32,15 @@ make test                         # via Makefile (same as pytest tests/)
 Existing test files (`tests/`) mirror the areas touched by this refactor and are a good starting
 point for characterization-test patterns:
 
-| Test file | Covers |
-|---|---|
-| `test_checkpoint_manager.py` | `hypermem/pipeline/checkpoint_manager.py` |
-| `test_config.py` | `hypermem/config/__init__.py::ExperimentConfig` |
-| `test_logging_utils.py` | `hypermem/pipeline/logging_utils.py` |
-| `test_stage1_should_wait.py` | Stage 1 boundary-detection logic |
-| `test_stage3_bm25_indexing_mode.py` | Stage 3 `bm25_indexing_mode` behavior |
-| `test_stage4_bm25_corpus.py`, `test_stage4_rerank_field.py`, `test_stage4_weight_fusion.py` | Stage 4 retrieval variants |
-| `test_topic_extractor_match_threshold.py` | `TOPIC_MATCH_CONFIDENCE_THRESHOLD` behavior |
+| Test file                                                                                   | Covers                                          |
+| ------------------------------------------------------------------------------------------- | ----------------------------------------------- |
+| `test_checkpoint_manager.py`                                                                | `hypermem/pipeline/checkpoint_manager.py`       |
+| `test_config.py`                                                                            | `hypermem/config/__init__.py::ExperimentConfig` |
+| `test_logging_utils.py`                                                                     | `hypermem/pipeline/logging_utils.py`            |
+| `test_stage1_should_wait.py`                                                                | Stage 1 boundary-detection logic                |
+| `test_stage3_bm25_indexing_mode.py`                                                         | Stage 3 `bm25_indexing_mode` behavior           |
+| `test_stage4_bm25_corpus.py`, `test_stage4_rerank_field.py`, `test_stage4_weight_fusion.py` | Stage 4 retrieval variants                      |
+| `test_topic_extractor_match_threshold.py`                                                   | `TOPIC_MATCH_CONFIDENCE_THRESHOLD` behavior     |
 
 Run tests before every commit and before pushing to a shared branch — this repo has no CI
 configuration checked in as of this writing (no `pyproject.toml`/CI workflow found at the repo
@@ -67,7 +62,7 @@ root), so a failing local run is the only signal until that's added.
   [UTILITIES_API.md](UTILITIES_API.md) has full type hints; match that standard for new code.
 - **Docstrings**: Google-style, with `Args`/`Returns`/`Raises` sections for anything public. See
   `hypermem/utils/file_io.py` or `hypermem/config/schema.py` for the house style — the schema
-  module in particular documents non-obvious defaults and *why* a value was chosen, not just what
+  module in particular documents non-obvious defaults and _why_ a value was chosen, not just what
   it is.
 - **Logging, not print**: use `StructuredLogger`, never bare `print()`, in pipeline code — see
   [LOGGING.md](LOGGING.md).

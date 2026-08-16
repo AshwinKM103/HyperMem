@@ -12,14 +12,14 @@ is organized as a six-stage batch pipeline, each stage a standalone script under
 `hypermem/main/` that reads the previous stage's output from disk and writes its own output to
 `results/<experiment_name>/`:
 
-| Stage | Module | Responsibility | Writes |
-|:-:|---|---|---|
-| 1 | `stage1_memory_extraction.py` | Detect episode boundaries in raw dialogue, summarize each episode | `episodes/` |
-| 2 | `stage2_hypergraph_extraction.py` | Aggregate episodes into topics, extract atomic facts, build hyperedges | `topics/`, `facts/`, `hypergraphs/` |
-| 3 | `stage3_hypergraph_index.py` | Build BM25 and dense vector indices over facts/episodes/topics | `bm25_index/`, `vectors/` |
-| 4 | `stage4_hypergraph_retrieval.py` | Top-down retrieval: topics → episodes → facts, with RRF fusion and reranking | `search_results.json`, `retrieval_logs.json` |
-| 5 | `stage5_response.py` | Generate an answer from retrieved evidence via LLM | `responses.json` |
-| 6 | `stage6_eval.py` | Score generated answers with an LLM judge (3 rounds, averaged) | `judged.json` |
+| Stage | Module                            | Responsibility                                                               | Writes                                       |
+| :---: | --------------------------------- | ---------------------------------------------------------------------------- | -------------------------------------------- |
+|   1   | `stage1_memory_extraction.py`     | Detect episode boundaries in raw dialogue, summarize each episode            | `episodes/`                                  |
+|   2   | `stage2_hypergraph_extraction.py` | Aggregate episodes into topics, extract atomic facts, build hyperedges       | `topics/`, `facts/`, `hypergraphs/`          |
+|   3   | `stage3_hypergraph_index.py`      | Build BM25 and dense vector indices over facts/episodes/topics               | `bm25_index/`, `vectors/`                    |
+|   4   | `stage4_hypergraph_retrieval.py`  | Top-down retrieval: topics → episodes → facts, with RRF fusion and reranking | `search_results.json`, `retrieval_logs.json` |
+|   5   | `stage5_response.py`              | Generate an answer from retrieved evidence via LLM                           | `responses.json`                             |
+|   6   | `stage6_eval.py`                  | Score generated answers with an LLM judge (3 rounds, averaged)               | `judged.json`                                |
 
 Each stage is independently runnable and re-runnable; disabling stages 1-3 (via
 `StageToggleConfig`, see [CONFIGURATION.md](CONFIGURATION.md)) lets you iterate on retrieval or
@@ -35,6 +35,7 @@ that can emit either human-readable console lines or single-line JSON, controlle
 `HYPERMEM_LOG_FORMAT`. See [LOGGING.md](LOGGING.md).
 
 **Configuration has two parallel surfaces that coexist** (`hypermem/config/`):
+
 - `hypermem/config/__init__.py::ExperimentConfig` — the original, environment-variable-driven
   config every stage script imports directly.
 - `hypermem/config/schema.py::HyperMemConfig` — a typed Hydra dataclass schema used by
@@ -104,9 +105,10 @@ flowchart TB
     S5 -.uses.-> LLM
     S6 -.uses.-> LLM
 ```
-*Solid arrows are the on-disk pipeline data flow (each stage reads what the previous stage wrote
+
+_Solid arrows are the on-disk pipeline data flow (each stage reads what the previous stage wrote
 under `results/<experiment_name>/`); dashed arrows show which stage calls which pluggable
-provider.*
+provider._
 
 ## Core Components
 
@@ -129,19 +131,21 @@ surface for new code (`from hypermem.extractors import FactExtractor`, not the s
 ### Indexing (`hypermem/main/stage3_hypergraph_index.py`)
 
 Builds two parallel indices per node type (fact/episode/topic):
+
 - **BM25** (`rank-bm25`), corpus pooling mode set by `bm25_indexing_mode`
   (`"pooled"` = one shared BM25 index across all node types; `"per_level"` = one per type).
 - **Dense vectors** via `EmbeddingProvider`, batched at `EMBEDDING_BATCH_SIZE` (256).
 
 Hyperedge embeddings are computed as an attention-weighted sum of member node embeddings, and node
 embeddings are updated as `h'_v = h_v + λ · Agg(h_e)` with `λ = node_emb_update_weight` (default
-0.5). See [CONFIG_DEFAULTS.md](../CONFIG_DEFAULTS.md) at the repo root for the exact paper-matching
+0.5). See [CONFIGURATION.md](./CONFIGURATION.md#paper-defaults) for the exact paper-matching
 values.
 
 ### Retrieval (`hypermem/main/stage4_hypergraph_retrieval.py`)
 
 `hierarchical_retrieval()` is the entry point; it runs three stages in sequence, matching the
 paper's coarse-to-fine traversal:
+
 1. Topic retrieval: BM25 + dense scores fused with Reciprocal Rank Fusion
    (`reciprocal_rank_fusion()`, k=60), top-`k^T` kept.
 2. Episode retrieval: `get_connected_episodes()` walks `episode_hyperedges` to find episodes
@@ -234,10 +238,11 @@ flowchart LR
     RET -->|"stage5: generate()"| RESP["responses.json"]
     RESP -->|"stage6: locomo_grader()"| JUDGE["judged.json"]
 ```
-*Each domain dataclass (`Episode`/`Fact`/`Topic` in `types.py`) has a matching hypergraph node
+
+_Each domain dataclass (`Episode`/`Fact`/`Topic` in `types.py`) has a matching hypergraph node
 class (`EpisodeNode`/`FactNode`/`TopicNode` in `structure.py`) with `from_*()`/`to_*()` converters;
 the node classes add hypergraph-specific fields (hyperedge membership, bidirectional links) on top
-of the plain domain fields.*
+of the plain domain fields._
 
 ## Key Interfaces and Protocols
 
@@ -268,6 +273,7 @@ adding a new provider class satisfying the Protocol and a new branch in that fac
 ### `Hypergraph` (`hypermem/structure.py`)
 
 The in-memory container for the three-level graph. Key methods:
+
 - `add_node(layer, node_id, **kwargs)` / `add_hyperedge(layer, hyperedge_id, **kwargs)` —
   `layer` is one of `"fact"`, `"episode"`, `"topic"` (nodes) or `"fact"`, `"episode"`
   (hyperedges — topics have no hyperedge of their own).
