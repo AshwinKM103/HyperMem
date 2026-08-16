@@ -7,10 +7,10 @@ STAGES="2 3 4 5 6"                                         # 默认要运行的�
 
 # ==================== Experiment Config ====================
 export HYPERMEM_EXPERIMENT_NAME="${HYPERMEM_EXPERIMENT_NAME:-base}"
-export HYPERMEM_USE_RERANKER="${HYPERMEM_USE_RERANKER:-false}"
+export HYPERMEM_USE_RERANKER="${HYPERMEM_USE_RERANKER:-true}"
 export HYPERMEM_INITIAL_CANDIDATES="${HYPERMEM_INITIAL_CANDIDATES:-100}"
-export HYPERMEM_TOPIC_TOP_K="${HYPERMEM_TOPIC_TOP_K:-10}"
-export HYPERMEM_EPISODE_TOP_K="${HYPERMEM_EPISODE_TOP_K:-10}"
+export HYPERMEM_TOPIC_TOP_K="${HYPERMEM_TOPIC_TOP_K:-15}"
+export HYPERMEM_EPISODE_TOP_K="${HYPERMEM_EPISODE_TOP_K:-25}"
 export HYPERMEM_FACT_TOP_K="${HYPERMEM_FACT_TOP_K:-30}"
 
 # ==================== Environment ====================

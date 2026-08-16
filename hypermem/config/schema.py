@@ -1,27 +1,39 @@
 """
-Structured Hydra config schema for the HyperMem pipeline.
+Structured Hydra Configuration Schema for HyperMem Pipeline.
 
-This module defines a typed configuration surface — ``HyperMemConfig`` and its
-sub-dataclasses — and registers it with Hydra's ``ConfigStore`` on import under
-the name ``hypermem_schema``, with per-group schemas registered under
-``experiment``, ``llm_provider``, ``stages``, and ``logging``.
+Defines typed configuration dataclasses (HyperMemConfig and sub-components) and
+registers them with Hydra's ConfigStore for schema validation and defaults. Enables
+declarative configuration composition via YAML files with type checking and
+early error detection.
 
-Composing a config whose ``defaults:`` list includes ``- hypermem_schema``
-yields a ``HyperMemConfig``-typed result, so Hydra validates types, rejects
-unknown keys, and applies the defaults declared here. Composing without that
-entry yields an untyped ``DictConfig``.
+Configuration hierarchy:
+    - HyperMemConfig: Root configuration container
+    - ExperimentMetadata: Experiment naming, dataset, versioning
+    - LLMProviderConfig: LLM backend selection and parameters
+    - StagesConfig: Per-stage feature flags and parameters
+    - LoggingConfig: Logging level and output destinations
 
-The schema is independent of ``hypermem/config/__init__.py`` and its env-var
-driven ``ExperimentConfig``; the two coexist, and code importing
-``from hypermem.config import ExperimentConfig`` is unaffected.
+Features:
+    - Type validation: Hydra enforces types at config composition time
+    - Nested composition: Merge experiment YAML with base config.yaml
+    - Schema registration: ConfigStore makes schemas discoverable
+    - Defaults: Declarative defaults for all parameters
+
+Usage:
+    Hydra config includes ``- hypermem_schema`` in defaults list to apply this schema
+    for validation and type hints. Composed configs yield HyperMemConfig-typed results.
 
 Example:
     >>> from hydra import compose, initialize_config_dir
     >>> from hypermem.config.schema import HyperMemConfig
-    >>> with initialize_config_dir(config_dir="/abs/path/hypermem/config", version_base=None):
-    ...     cfg = compose(config_name="config")
-    >>> cfg.llm_provider.model
-    'gpt-4.1-mini-2025-04-14'
+    >>> with initialize_config_dir(config_dir="hypermem/config", version_base=None):
+    ...     cfg = compose(config_name="config", overrides=["experiment=baseline"])
+    ...     print(cfg.llm_provider.model)  # Type-checked access
+
+See also:
+    - hypermem/config/config.yaml: Base configuration
+    - hypermem/config/experiment/*.yaml: Experiment variants
+    - hypermem/config/__init__.py: Environment variable-driven config (legacy)
 """
 
 from dataclasses import dataclass, field
